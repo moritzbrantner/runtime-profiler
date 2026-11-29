@@ -10,7 +10,7 @@
     "verify:pages": "npm run build:pages && npm run test:pages"
   },
   "devDependencies": {
-    "@moritzbrantner/github-pages-template": "git+https://github.com/moritzbrantner/github-pages-template.git#fcd28d79542b9c9b36120f70c1a06e891a1f6322",
+    "@moritzbrantner/github-pages-template": "git+https://github.com/moritzbrantner/github-pages-template.git#86f044b8c60155972adf4f72126ef31d18d1e807",
     "typescript": "7.0.2"
   },
   "engines": {
