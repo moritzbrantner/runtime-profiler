@@ -3,6 +3,7 @@
 mod create;
 mod environment;
 mod guidance;
+mod live;
 mod validate;
 
 use std::fs;
@@ -28,7 +29,8 @@ const REQUIRED_ARTIFACTS: [(&str, &str); 5] = [
     ("hotspots.json", "application/json"),
     ("agent-guidance.json", "application/json"),
 ];
-const OPTIONAL_ARTIFACTS: [(&str, &str); 5] = [
+const OPTIONAL_ARTIFACTS: [(&str, &str); 6] = [
+    (crate::live_capture::LIVE_ARTIFACT, "application/json"),
     (crate::http_workload::ARTIFACT, "application/json"),
     (RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE),
     (RAW_TRACE_ARTIFACT, RAW_TRACE_MEDIA_TYPE),

@@ -7,12 +7,16 @@ use anyhow::{Context, Result, ensure};
 use super::{CpuTicks, LiveWindow, MAX_LIVE_THREADS, ThreadCpu};
 
 pub(crate) fn resident_memory_kib(pid: u32) -> Option<u64> {
-    let status = read_bounded(&Path::new("/proc").join(pid.to_string()).join("status")).ok()?;
+    let status =
+        std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("status")).ok()?;
     status_number(&status, "VmRSS:")
 }
 
 pub(super) fn read_window(process: &Path, window: u64, elapsed_ms: u64) -> Result<LiveWindow> {
-    let process_cpu = read_cpu(&process.join("stat"))?;
+    let stat = read_bounded(&process.join("stat"))?;
+    let (state, process_cpu) =
+        parse_cpu_stat(&stat).context("procfs stat lacks valid CPU ticks")?;
+    ensure!(state != "Z" && state != "X", "live workload has exited");
     let status = read_bounded(&process.join("status"))?;
     let rss_kib = status_number(&status, "VmRSS:");
     let kernel_peak_rss_kib = status_number(&status, "VmHWM:");
@@ -64,7 +68,8 @@ fn read_bounded(path: &Path) -> Result<String> {
         bytes.len() as u64 <= MAX_STATUS_BYTES,
         "procfs record exceeds limit"
     );
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
 fn status_number(status: &str, name: &str) -> Option<u64> {
@@ -79,17 +84,22 @@ fn status_number(status: &str, name: &str) -> Option<u64> {
 
 fn read_cpu(path: &Path) -> Result<CpuTicks> {
     let stat = read_bounded(path)?;
-    parse_cpu_stat(&stat).context("procfs stat lacks valid CPU ticks")
+    let (_, cpu) = parse_cpu_stat(&stat).context("procfs stat lacks valid CPU ticks")?;
+    Ok(cpu)
 }
 
-fn parse_cpu_stat(stat: &str) -> Option<CpuTicks> {
+fn parse_cpu_stat(stat: &str) -> Option<(&str, CpuTicks)> {
     // comm can include spaces, newlines and parentheses. Skip it using its final delimiter.
     let (_, after_comm) = stat.rsplit_once(')')?;
     let mut fields = after_comm.split_whitespace();
-    Some(CpuTicks {
-        user: fields.nth(11)?.parse().ok()?,
-        system: fields.next()?.parse().ok()?,
-    })
+    let state = fields.next()?;
+    Some((
+        state,
+        CpuTicks {
+            user: fields.nth(10)?.parse().ok()?,
+            system: fields.next()?.parse().ok()?,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -101,10 +111,13 @@ mod tests {
         let line = "25 (private ) task\nname) R 1 2 3 4 5 6 7 8 9 10 501 604 9";
         assert_eq!(
             parse_cpu_stat(line),
-            Some(CpuTicks {
-                user: 501,
-                system: 604
-            })
+            Some((
+                "R",
+                CpuTicks {
+                    user: 501,
+                    system: 604
+                }
+            ))
         );
     }
 

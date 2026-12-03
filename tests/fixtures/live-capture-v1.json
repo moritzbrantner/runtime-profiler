@@ -1,0 +1,37 @@
+{
+  "schema_version": "runtime-profiler/live-capture/v1",
+  "config": {
+    "interval_ms": 100,
+    "pre_trigger_windows": 4,
+    "post_trigger_ms": 200,
+    "cooldown_ms": 1000,
+    "collect_cpu_stacks": true,
+    "counter_ids": [5]
+  },
+  "trigger": "caller",
+  "trigger_elapsed_ms": 100,
+  "clock_ticks_per_second": 100,
+  "pre_trigger": [
+    {
+      "window": 0, "elapsed_ms": 50,
+      "process_cpu": { "user": 3, "system": 1 },
+      "rss_kib": 1000, "kernel_peak_rss_kib": 2000,
+      "threads": [{ "thread_id": 12, "cpu": { "user": 3, "system": 1 } }],
+      "omitted_threads": 0, "counters": [8], "collector_ns": 20000
+    }
+  ],
+  "post_trigger": [
+    {
+      "window": 1, "elapsed_ms": 175,
+      "process_cpu": { "user": 9, "system": 2 },
+      "rss_kib": 9000, "kernel_peak_rss_kib": 9000,
+      "threads": [{ "thread_id": 12, "cpu": { "user": 7, "system": 2 } }],
+      "omitted_threads": 1, "counters": [15], "collector_ns": 25000
+    }
+  ],
+  "missing_windows": 1,
+  "post_trigger_cpu": "permission-denied",
+  "perf_lost_samples": null,
+  "heap_profile": "unsupported",
+  "lock_profile": "unsupported"
+}

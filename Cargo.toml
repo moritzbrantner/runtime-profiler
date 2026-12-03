@@ -18,7 +18,7 @@ tempfile = "3.20"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
-rustix = { version = "1.1", features = ["param", "process"] }
+rustix = { version = "1.1", features = ["fs", "param", "process"] }
 
 [lints.rust]
 unsafe_code = "forbid"

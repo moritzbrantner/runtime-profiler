@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://runtime-profiler.local/schemas/live-capture.schema.json",
+  "title": "runtime-profiler live capture evidence v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "config", "trigger", "trigger_elapsed_ms",
+    "clock_ticks_per_second", "pre_trigger", "post_trigger", "missing_windows",
+    "post_trigger_cpu", "perf_lost_samples", "heap_profile", "lock_profile"],
+  "properties": {
+    "schema_version": { "const": "runtime-profiler/live-capture/v1" },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interval_ms", "pre_trigger_windows", "post_trigger_ms",
+        "cooldown_ms", "collect_cpu_stacks", "counter_ids"],
+      "properties": {
+        "interval_ms": { "type": "integer", "minimum": 100, "maximum": 5000 },
+        "pre_trigger_windows": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "post_trigger_ms": { "type": "integer", "minimum": 100, "maximum": 10000 },
+        "cooldown_ms": { "type": "integer", "minimum": 1000, "maximum": 600000 },
+        "collect_cpu_stacks": { "type": "boolean" },
+        "counter_ids": {
+          "type": "array", "maxItems": 16, "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 0, "maximum": 65535 }
+        }
+      }
+    },
+    "trigger": { "enum": ["manual", "caller"] },
+    "trigger_elapsed_ms": { "$ref": "#/$defs/count" },
+    "clock_ticks_per_second": { "type": "integer", "minimum": 1 },
+    "pre_trigger": { "type": "array", "maxItems": 300, "items": { "$ref": "#/$defs/window" } },
+    "post_trigger": { "type": "array", "maxItems": 101, "items": { "$ref": "#/$defs/window" } },
+    "missing_windows": { "$ref": "#/$defs/count" },
+    "post_trigger_cpu": {
+      "enum": ["collected", "no-samples", "disabled", "unsupported", "tool-unavailable",
+        "scratch-unavailable", "permission-denied", "record-failed",
+        "interrupted-or-timed-out", "report-unavailable"]
+    },
+    "perf_lost_samples": { "$ref": "#/$defs/optional_count" },
+    "heap_profile": { "const": "unsupported" },
+    "lock_profile": { "const": "unsupported" }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+    "optional_count": { "anyOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+    "cpu": {
+      "type": "object", "additionalProperties": false, "required": ["user", "system"],
+      "properties": {
+        "user": { "$ref": "#/$defs/count" },
+        "system": { "$ref": "#/$defs/count" }
+      }
+    },
+    "thread": {
+      "type": "object", "additionalProperties": false, "required": ["thread_id", "cpu"],
+      "properties": {
+        "thread_id": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "cpu": { "$ref": "#/$defs/cpu" }
+      }
+    },
+    "window": {
+      "type": "object", "additionalProperties": false,
+      "required": ["window", "elapsed_ms", "process_cpu", "rss_kib",
+        "kernel_peak_rss_kib", "threads", "omitted_threads", "counters", "collector_ns"],
+      "properties": {
+        "window": { "$ref": "#/$defs/count" },
+        "elapsed_ms": { "$ref": "#/$defs/count" },
+        "process_cpu": { "$ref": "#/$defs/cpu" },
+        "rss_kib": { "$ref": "#/$defs/optional_count" },
+        "kernel_peak_rss_kib": { "$ref": "#/$defs/optional_count" },
+        "threads": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/thread" } },
+        "omitted_threads": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "counters": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/count" } },
+        "collector_ns": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}

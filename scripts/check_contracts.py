@@ -90,6 +90,14 @@ def agent_evidence_validator() -> Draft202012Validator:
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
+def check_live_capture_fixture() -> None:
+    schema = load_json(SCHEMAS / "live-capture.schema.json")
+    validator = Draft202012Validator(schema)
+    sample = load_json(ROOT / "tests" / "fixtures" / "live-capture-v1.json")
+    validator.validate(sample)
+    private = {**sample, "post_trigger": [{**sample["post_trigger"][0], "name": "private"}]}
+    assert not validator.is_valid(private), "live capture must reject arbitrary metadata"
+
 
 def check_agent_evidence_contract(emitted_reference: Path | None) -> None:
     validator = agent_evidence_validator()
@@ -177,6 +185,7 @@ def main() -> None:
         check_fingerprint_schema_version(SCHEMAS / name)
     check_example()
     check_http_example()
+    check_live_capture_fixture()
     check_agent_evidence_contract(args.evidence_reference)
     check_required_files()
     print(f"contract checks passed ({len(schema_paths)} native schemas + agent.evidence/v1)")

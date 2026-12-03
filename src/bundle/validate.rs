@@ -17,6 +17,7 @@ use crate::contract::{
     TargetEvidence, ValidationReport,
 };
 use crate::digest::sha256_file;
+use crate::live_capture::{LIVE_ARTIFACT, MAX_LIVE_ARTIFACT_BYTES};
 use crate::native_perf::{COLLECTOR_ID as NATIVE_PERF_COLLECTOR_ID, RAW_REPORT_ARTIFACT};
 
 /// A validation report with the documents parsed to produce it, so callers
@@ -54,6 +55,13 @@ fn validate_documents(bundle: &Path) -> Result<ValidatedDocuments> {
     let mut diagnostics = Vec::new();
     let mut verified_files = 0;
     validate_artifact_set(&manifest, &mut diagnostics);
+    let live_present = manifest
+        .files
+        .iter()
+        .any(|artifact| artifact.path == LIVE_ARTIFACT);
+    if live_present {
+        super::live::validate_files(bundle, &manifest)?;
+    }
     for artifact in &manifest.files {
         if !is_safe_relative_path(&artifact.path) {
             diagnostics.push(format!("unsafe artifact path: {}", artifact.path));
@@ -63,6 +71,13 @@ fn validate_documents(bundle: &Path) -> Result<ValidatedDocuments> {
         if !path.is_file() {
             diagnostics.push(format!("missing artifact: {}", artifact.path));
             continue;
+        }
+        if live_present {
+            ensure!(
+                path.metadata()?.len() <= MAX_LIVE_ARTIFACT_BYTES as u64,
+                "live bundle artifact exceeds size bound: {}",
+                artifact.path
+            );
         }
         let actual = sha256_file(&path)?;
         if actual != artifact.sha256 {
@@ -132,7 +147,23 @@ fn validate_documents(bundle: &Path) -> Result<ValidatedDocuments> {
             hotspots.schema_version
         ));
     }
-    validate_hotspot_artifacts(&scenario, &manifest, &hotspots, &mut diagnostics);
+    if matches!(scenario.target, TargetEvidence::LiveProcess { .. }) {
+        if manifest.files.len() != REQUIRED_ARTIFACTS.len() + 1 || !live_present {
+            diagnostics.push(
+                "live bundle must contain exactly the live capture and standard artifacts"
+                    .to_owned(),
+            );
+        } else if let Err(error) =
+            super::live::validate_live_bundle(bundle, &scenario, &metrics, &hotspots)
+        {
+            diagnostics.push(format!("invalid live capture evidence: {error}"));
+        }
+    } else {
+        if live_present {
+            diagnostics.push("live capture evidence requires a live process target".to_owned());
+        }
+        validate_hotspot_artifacts(&scenario, &manifest, &hotspots, &mut diagnostics);
+    }
     validate_browser_artifacts(bundle, &scenario, &manifest, &metrics, &mut diagnostics)?;
     let http_present = manifest
         .files

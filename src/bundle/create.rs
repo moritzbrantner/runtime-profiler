@@ -13,8 +13,9 @@ use crate::browser_chromium::{
 };
 use crate::capture::{capture_metrics, ensure_not_interrupted};
 use crate::contract::{
-    ArtifactEntry, BundleManifest, Collector, HOTSPOTS_SCHEMA_V1, HotspotsDocument,
-    MANIFEST_SCHEMA_V1, METRICS_SCHEMA_V1, MetricsDocument, Target,
+    ArtifactEntry, BundleManifest, Collector, EnvironmentDocument, HOTSPOTS_SCHEMA_V1,
+    HotspotsDocument, MANIFEST_SCHEMA_V1, METRICS_SCHEMA_V1, MetricsDocument, ScenarioEvidence,
+    Target,
 };
 use crate::digest::{sha256_bytes, sha256_file};
 use crate::native_perf::{RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE, capture_native_perf};
@@ -133,48 +134,33 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
     }
     ensure_not_interrupted()?;
 
-    let optional_count = usize::from(http_capture.is_some())
-        + usize::from(raw_native_perf_report.is_some())
-        + if browser_capture.is_some() { 3 } else { 0 };
-    let mut files = Vec::with_capacity(REQUIRED_ARTIFACTS.len() + optional_count);
-    for (path, media_type) in REQUIRED_ARTIFACTS {
-        ensure_not_interrupted()?;
-        files.push(ArtifactEntry {
-            path: path.to_owned(),
-            media_type: media_type.to_owned(),
-            sha256: sha256_file(&output.join(path))?,
-        });
-    }
+    let mut optional = Vec::new();
     if raw_native_perf_report.is_some() {
-        files.push(artifact_entry(
-            output,
-            RAW_REPORT_ARTIFACT,
-            RAW_REPORT_MEDIA_TYPE,
-        )?);
+        optional.push((RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE));
     }
     if browser_capture.is_some() {
-        files.push(artifact_entry(
-            output,
-            RAW_TRACE_ARTIFACT,
-            RAW_TRACE_MEDIA_TYPE,
-        )?);
-        files.push(artifact_entry(
-            output,
-            TRACE_SUMMARY_ARTIFACT,
-            TRACE_SUMMARY_MEDIA_TYPE,
-        )?);
-        files.push(artifact_entry(
-            output,
-            BROWSER_RUNTIME_ARTIFACT,
-            BROWSER_RUNTIME_MEDIA_TYPE,
-        )?);
+        optional.extend([
+            (RAW_TRACE_ARTIFACT, RAW_TRACE_MEDIA_TYPE),
+            (TRACE_SUMMARY_ARTIFACT, TRACE_SUMMARY_MEDIA_TYPE),
+            (BROWSER_RUNTIME_ARTIFACT, BROWSER_RUNTIME_MEDIA_TYPE),
+        ]);
     }
     if http_capture.is_some() {
-        files.push(artifact_entry(
-            output,
-            crate::http_workload::ARTIFACT,
-            "application/json",
-        )?);
+        optional.push((crate::http_workload::ARTIFACT, "application/json"));
+    }
+    write_manifest(output, scenario.evidence(), environment, &optional)
+}
+
+pub(super) fn write_manifest(
+    output: &Path,
+    scenario: ScenarioEvidence,
+    environment: EnvironmentDocument,
+    optional: &[(&str, &str)],
+) -> Result<BundleManifest> {
+    let mut files = Vec::with_capacity(REQUIRED_ARTIFACTS.len() + optional.len());
+    for (path, media_type) in REQUIRED_ARTIFACTS.iter().chain(optional) {
+        ensure_not_interrupted()?;
+        files.push(artifact_entry(output, path, media_type)?);
     }
     ensure_not_interrupted()?;
 
@@ -190,7 +176,7 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
         schema_version: MANIFEST_SCHEMA_V1.to_owned(),
         bundle_id: sha256_bytes(bundle_identity.as_bytes()),
         created_unix_ms,
-        scenario_id: scenario.scenario.id,
+        scenario_id: scenario.id,
         scenario_digest: scenario.digest,
         environment_fingerprint_schema_version: environment
             .environment_fingerprint_schema_version
