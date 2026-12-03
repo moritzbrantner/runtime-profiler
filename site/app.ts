@@ -2,7 +2,9 @@ import { validateBundleUrl } from "./validator.mjs";
 
 function mustElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
-  if (!element) throw new Error(`Missing required element: ${selector}`);
+  if (!element) {
+    throw new Error(`Missing required element: ${selector}`);
+  }
   return element;
 }
 
@@ -18,41 +20,47 @@ let latestRun = 0;
 const initial = new URL(location.href).searchParams.get("manifest");
 if (initial) {
   input.value = initial;
-  void run(initial);
+  run(initial);
 }
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  void run(input.value);
+  run(input.value);
 });
 
-async function run(manifestUrl: string): Promise<void> {
+function run(manifestUrl: string): void {
   const runId = ++latestRun;
+  validateAndShow(manifestUrl, runId).catch((error: unknown) => {
+    if (runId !== latestRun) {
+      return;
+    }
+    status.dataset.state = "error";
+    status.textContent = error instanceof Error ? error.message : String(error);
+  });
+}
+
+async function validateAndShow(manifestUrl: string, runId: number): Promise<void> {
   status.textContent = "Loading and verifying public evidence…";
   status.dataset.state = "normal";
   result.hidden = true;
-  try {
-    const report = await validateBundleUrl(manifestUrl);
-    if (runId !== latestRun) return;
-    const json = `${JSON.stringify(report, null, 2)}\n`;
-    output.textContent = json;
-    summary.replaceChildren(
-      metric("Valid", report.valid ? "yes" : "no"),
-      metric("Verified files", report.verified_files),
-      metric("Metrics", report.summary.metric_count),
-      metric("Samples", report.summary.sample_count),
-    );
-    machineLink.href = `./validate.json/?manifest=${encodeURIComponent(manifestUrl)}`;
-    result.hidden = false;
-    status.textContent = report.valid
-      ? "Bundle satisfies the browser-verifiable v1 contract."
-      : `Bundle has ${report.diagnostics.length} validation diagnostic(s).`;
-    history.replaceState(null, "", `?manifest=${encodeURIComponent(manifestUrl)}`);
-  } catch (error: unknown) {
-    if (runId !== latestRun) return;
-    status.dataset.state = "error";
-    status.textContent = error instanceof Error ? error.message : String(error);
+  const report = await validateBundleUrl(manifestUrl);
+  if (runId !== latestRun) {
+    return;
   }
+  const json = `${JSON.stringify(report, null, 2)}\n`;
+  output.textContent = json;
+  summary.replaceChildren(
+    metric("Valid", report.valid ? "yes" : "no"),
+    metric("Verified files", report.verified_files),
+    metric("Metrics", report.summary.metric_count),
+    metric("Samples", report.summary.sample_count),
+  );
+  machineLink.href = `./validate.json/?manifest=${encodeURIComponent(manifestUrl)}`;
+  result.hidden = false;
+  status.textContent = report.valid
+    ? "Bundle satisfies the browser-verifiable v1 contract."
+    : `Bundle has ${report.diagnostics.length} validation diagnostic(s).`;
+  history.replaceState(null, "", `?manifest=${encodeURIComponent(manifestUrl)}`);
 }
 
 function metric(label: string, value: unknown): HTMLDivElement {

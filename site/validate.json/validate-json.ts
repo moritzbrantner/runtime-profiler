@@ -1,7 +1,9 @@
 import { validateBundleUrl } from "../validator.mjs";
 
 const output = document.querySelector<HTMLElement>("#output");
-if (!output) throw new Error("Missing required element: #output");
+if (!output) {
+  throw new Error("Missing required element: #output");
+}
 
 const manifestUrl = new URL(location.href).searchParams.get("manifest");
 

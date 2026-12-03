@@ -14,7 +14,9 @@ const HISTORY_URL =
 
 function mustElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
-  if (!element) throw new Error(`Missing required element: ${selector}`);
+  if (!element) {
+    throw new Error(`Missing required element: ${selector}`);
+  }
   return element;
 }
 
@@ -33,8 +35,12 @@ function scoreText(value: number | null): string {
 }
 
 function signedPercent(value: number | null): string {
-  if (value === null) return "—";
-  if (value === 0) return "±0.000%";
+  if (value === null) {
+    return "—";
+  }
+  if (value === 0) {
+    return "±0.000%";
+  }
   return `${value > 0 ? "+" : ""}${value.toFixed(3)}%`;
 }
 
@@ -115,7 +121,9 @@ function renderTable(entries: ScoreEntry[]): void {
 async function load(): Promise<void> {
   try {
     const response = await fetch(`${HISTORY_URL}?t=${Date.now()}`, { cache: "no-store" });
-    if (!response.ok) throw new Error(`history request failed with ${response.status}`);
+    if (!response.ok) {
+      throw new Error(`history request failed with ${response.status}`);
+    }
     const history = normalizeHistory(await response.json());
     const entry = latestEntry(history);
     if (!entry) {
@@ -143,4 +151,4 @@ async function load(): Promise<void> {
   }
 }
 
-void load();
+await load();

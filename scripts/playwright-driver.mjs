@@ -53,7 +53,9 @@ async function readTraceStream(session, stream) {
         result.base64Encoded ? Buffer.from(result.data, "base64") : Buffer.from(result.data),
       );
     }
-    if (result.eof) break;
+    if (result.eof) {
+      break;
+    }
   }
   await session.send("IO.close", { handle: stream });
   return Buffer.concat(chunks);
@@ -63,7 +65,9 @@ async function stopTrace(session) {
   const completed = new Promise((resolve) => session.once("Tracing.tracingComplete", resolve));
   await session.send("Tracing.end");
   const { stream } = await completed;
-  if (!stream) throw new Error("Chromium tracing completed without a stream handle");
+  if (!stream) {
+    throw new Error("Chromium tracing completed without a stream handle");
+  }
   return readTraceStream(session, stream);
 }
 

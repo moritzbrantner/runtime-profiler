@@ -15,7 +15,9 @@ function rounded(value) {
 
 function average(values) {
   const finite = values.filter(Number.isFinite);
-  if (finite.length === 0) return null;
+  if (finite.length === 0) {
+    return null;
+  }
   return rounded(finite.reduce((sum, value) => sum + value, 0) / finite.length);
 }
 
@@ -143,4 +145,6 @@ export function main(argv = process.argv.slice(2)) {
 }
 
 const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
-if (import.meta.url === entry) main();
+if (import.meta.url === entry) {
+  main();
+}

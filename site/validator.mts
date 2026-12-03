@@ -222,7 +222,9 @@ export function validateDocuments(
 ): string[] {
   for (const [path, expectedSchema] of DOCUMENT_ARTIFACTS) {
     const document = documents[path];
-    if (!document) continue;
+    if (!document) {
+      continue;
+    }
     if (document.schema_version !== expectedSchema) {
       diagnostics.push(`unsupported ${path} schema: ${String(document.schema_version ?? "missing")}`);
     }

@@ -161,10 +161,16 @@ function valueOrNull(value: unknown): unknown | null {
 }
 
 function targetDetail(target: unknown): string | null {
-  if (!target || typeof target !== "object") return null;
+  if (!target || typeof target !== "object") {
+    return null;
+  }
   const value = target as JsonRecord;
-  if (value.target_type === "browser-journey") return stringOrNull(value.module);
-  if (value.target_type === "command") return stringOrNull(value.program);
+  if (value.target_type === "browser-journey") {
+    return stringOrNull(value.module);
+  }
+  if (value.target_type === "command") {
+    return stringOrNull(value.program);
+  }
   if (value.target_type === "http-workload") {
     return stringOrNull(value.fixture_program);
   }
@@ -341,8 +347,12 @@ export type FormatResultOptions = {
 }
 
 export function formatResultValue(value: unknown, options: FormatResultOptions = {}): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (value === null || value === undefined || value === "") {
+    return "—";
+  }
+  if (typeof value === "boolean") {
+    return value ? "yes" : "no";
+  }
   if (options.timestamp && typeof value === "number" && Number.isFinite(value)) {
     return new Date(value).toLocaleString();
   }
