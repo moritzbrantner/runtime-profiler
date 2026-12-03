@@ -214,6 +214,9 @@ pub struct ScenarioEvidence {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "target_type", rename_all = "kebab-case")]
 pub enum TargetEvidence {
+    LiveProcess {
+        reproduction_sha256: Option<String>,
+    },
     Command {
         program: String,
         argument_count: usize,

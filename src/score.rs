@@ -72,6 +72,11 @@ struct CanonicalMetrics {
 pub fn score_bundles(reference: &Path, candidate: &Path) -> Result<RuntimeScoreDocument> {
     validate(reference, "reference")?;
     validate(candidate, "candidate")?;
+    let live_path = crate::live_capture::LIVE_ARTIFACT;
+    ensure!(
+        !reference.join(live_path).exists() && !candidate.join(live_path).exists(),
+        "live captures are diagnostic evidence without a comparable workload"
+    );
 
     let http_path = crate::http_workload::ARTIFACT;
     if reference.join(http_path).exists() || candidate.join(http_path).exists() {

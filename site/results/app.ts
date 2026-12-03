@@ -17,7 +17,9 @@ type TableColumn = {
 
 function mustElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
-  if (!element) throw new Error(`Missing required element: ${selector}`);
+  if (!element) {
+    throw new Error(`Missing required element: ${selector}`);
+  }
   return element;
 }
 
@@ -32,37 +34,43 @@ let latestRun = 0;
 const initial = new URL(location.href).searchParams.get("manifest");
 if (initial) {
   input.value = initial;
-  void run(initial);
+  run(initial);
 }
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  void run(input.value);
+  run(input.value);
 });
 
-async function run(rawManifestUrl: string): Promise<void> {
+function run(rawManifestUrl: string): void {
   const runId = ++latestRun;
+  validateAndShow(rawManifestUrl, runId).catch((error: unknown) => {
+    if (runId !== latestRun) {
+      return;
+    }
+    setStatus(error instanceof Error ? error.message : String(error), "error");
+  });
+}
+
+async function validateAndShow(rawManifestUrl: string, runId: number): Promise<void> {
   reportElement.hidden = true;
   setStatus("Loading, hashing, and validating public evidence…", "normal");
 
-  try {
-    const manifestUrl = normalizeManifestUrl(rawManifestUrl);
-    const report = await validateBundleUrl(manifestUrl);
-    if (runId !== latestRun) return;
-    const model = buildResultModel(report);
-    renderReport(model, manifestUrl);
-    reportElement.hidden = false;
-    history.replaceState(null, "", `?manifest=${encodeURIComponent(manifestUrl)}`);
-    setStatus(
-      model.valid
-        ? `Validated ${model.verifiedFiles} integrity-checked artifact${model.verifiedFiles === 1 ? "" : "s"}.`
-        : `Evidence rendered with ${model.diagnostics.length} validation diagnostic${model.diagnostics.length === 1 ? "" : "s"}; treat the bundle as invalid.`,
-      model.valid ? "ok" : "error",
-    );
-  } catch (error: unknown) {
-    if (runId !== latestRun) return;
-    setStatus(error instanceof Error ? error.message : String(error), "error");
+  const manifestUrl = normalizeManifestUrl(rawManifestUrl);
+  const report = await validateBundleUrl(manifestUrl);
+  if (runId !== latestRun) {
+    return;
   }
+  const model = buildResultModel(report);
+  renderReport(model, manifestUrl);
+  reportElement.hidden = false;
+  history.replaceState(null, "", `?manifest=${encodeURIComponent(manifestUrl)}`);
+  setStatus(
+    model.valid
+      ? `Validated ${model.verifiedFiles} integrity-checked artifact${model.verifiedFiles === 1 ? "" : "s"}.`
+      : `Evidence rendered with ${model.diagnostics.length} validation diagnostic${model.diagnostics.length === 1 ? "" : "s"}; treat the bundle as invalid.`,
+    model.valid ? "ok" : "error",
+  );
 }
 
 function normalizeManifestUrl(value: string): string {
@@ -149,7 +157,9 @@ function renderNative(model: ResultModel): void {
     model.nativeProfile.status === "collected" ||
     model.nativeProfile.rows.length > 0;
   section.hidden = !visible;
-  if (!visible) return;
+  if (!visible) {
+    return;
+  }
 
   const profile = model.nativeProfile;
   mustElement<HTMLElement>("#native-note").textContent =
@@ -188,7 +198,9 @@ function renderBrowser(model: ResultModel): void {
   const section = mustElement<HTMLElement>("#browser-profile");
   const profile = model.browserProfile;
   section.hidden = profile === null;
-  if (!profile) return;
+  if (!profile) {
+    return;
+  }
 
   const runtime = profile.runtime ?? {};
   const summary = profile.summary;
@@ -279,7 +291,9 @@ function renderGuidance(model: ResultModel): void {
   const section = mustElement<HTMLElement>("#guidance");
   const visible = model.guidance.observations.length > 0 || model.guidance.constraints.length > 0;
   section.hidden = !visible;
-  if (!visible) return;
+  if (!visible) {
+    return;
+  }
 
   renderTable(
     mustElement("#observations-table"),
@@ -296,9 +310,13 @@ function renderGuidance(model: ResultModel): void {
 function renderDiagnostics(diagnostics: readonly string[]): void {
   const section = mustElement<HTMLElement>("#diagnostics");
   section.hidden = diagnostics.length === 0;
-  if (section.hidden) return;
+  if (section.hidden) {
+    return;
+  }
   const list = section.querySelector<HTMLUListElement>("ul");
-  if (!list) throw new Error("Missing diagnostics list");
+  if (!list) {
+    throw new Error("Missing diagnostics list");
+  }
   renderList(list, diagnostics);
 }
 
@@ -338,7 +356,9 @@ function renderListSection(selector: string, rows: readonly string[]): void {
   container.hidden = rows.length === 0;
   if (!container.hidden) {
     const list = container.querySelector<HTMLUListElement>("ul");
-    if (!list) throw new Error(`Missing list in ${selector}`);
+    if (!list) {
+      throw new Error(`Missing list in ${selector}`);
+    }
     renderList(list, rows);
   }
 }
@@ -375,7 +395,9 @@ function renderTable(
   for (const column of columns) {
     const th = document.createElement("th");
     th.textContent = column.label;
-    if (column.numeric) th.classList.add("numeric");
+    if (column.numeric) {
+      th.classList.add("numeric");
+    }
     headRow.append(th);
   }
   head.append(headRow);
@@ -387,8 +409,12 @@ function renderTable(
     for (const column of columns) {
       const td = document.createElement("td");
       td.textContent = column.render(row);
-      if (column.numeric) td.classList.add("numeric");
-      if (column.className) td.classList.add(column.className);
+      if (column.numeric) {
+        td.classList.add("numeric");
+      }
+      if (column.className) {
+        td.classList.add(column.className);
+      }
       if (column.status) {
         td.classList.add(row[column.status] === true ? "status-ok" : "status-error");
       }
@@ -426,6 +452,8 @@ function metricValue(value: unknown, unit: unknown): string {
 }
 
 function formatUs(value: number | null): string {
-  if (value === null) return "—";
+  if (value === null) {
+    return "—";
+  }
   return formatResultValue(value / 1000, { unit: "ms" });
 }

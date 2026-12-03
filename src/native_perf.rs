@@ -16,6 +16,9 @@ use crate::contract::{
 use crate::digest::sha256_bytes;
 use crate::scenario::LoadedScenario;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod live;
+
 pub const COLLECTOR_ID: &str = "native-perf";
 pub const METRIC_ID: &str = "native-perf.period";
 pub const METRIC_UNIT: &str = "event-count";
@@ -24,6 +27,7 @@ pub const PERF_SAMPLE_PERIOD: u64 = 100_000;
 pub const CALL_GRAPH_RECORD_MODE: &str = "dwarf,4096";
 pub const CALL_GRAPH_REPORT_MODE: &str = "folded,0,32,caller,function,count";
 pub const SYMBOLIZATION_MODE: &str = "perf-report-srcline+folded-dwarf4096";
+pub(crate) const LIVE_SYMBOLIZATION: &str = "perf-report-symbol+folded-fp/live-v1";
 pub const TARGET_TOOLCHAIN_KIND: &str = "rustc";
 pub const TARGET_TOOLCHAIN_FINGERPRINT_SCHEMA_V1: &str =
     "runtime-profiler/target-toolchain-fingerprint/rustc-v1";
@@ -357,13 +361,6 @@ fn parse_perf_report(
     tool_version: String,
     target_toolchain_fingerprint: Option<String>,
 ) -> Result<HotspotsDocument> {
-    ensure!(
-        report.len() <= MAX_REPORT_BYTES,
-        "perf report exceeds the {} byte safety limit",
-        MAX_REPORT_BYTES
-    );
-
-    let root = source_root(loaded);
     let Target::Command { program, .. } = &loaded.scenario.target else {
         bail!("native-perf report parsing requires a command target");
     };
@@ -371,6 +368,25 @@ fn parse_perf_report(
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or(program);
+    parse_perf_rows(
+        report,
+        Some((source_root(loaded), target_program)),
+        tool_version,
+        target_toolchain_fingerprint,
+    )
+}
+
+fn parse_perf_rows(
+    report: &str,
+    command_target: Option<(Option<PathBuf>, &str)>,
+    tool_version: String,
+    target_toolchain_fingerprint: Option<String>,
+) -> Result<HotspotsDocument> {
+    ensure!(
+        report.len() <= MAX_REPORT_BYTES,
+        "perf report exceeds the {} byte safety limit",
+        MAX_REPORT_BYTES
+    );
     let mut aggregated: BTreeMap<HotspotKey, (u64, u64)> = BTreeMap::new();
     let mut processed_lines = 0_usize;
 
@@ -405,9 +421,18 @@ fn parse_perf_report(
         );
         let samples = parse_u64_field(fields[0], "sample")?;
         let weight = parse_u64_field(fields[1], "period")?;
-        let (source_file, source_line) = normalize_source_location(fields[2], root.as_deref())?;
         let symbol = bounded_field(fields[3], "symbol")?;
-        let dso = optional_bounded_field(fields[4], "dso")?;
+        let (source_file, source_line, symbol, dso) = if let Some((root, _)) = &command_target {
+            let (source_file, source_line) = normalize_source_location(fields[2], root.as_deref())?;
+            (
+                source_file,
+                source_line,
+                symbol,
+                optional_bounded_field(fields[4], "dso")?,
+            )
+        } else {
+            (None, None, redact_live_symbol(symbol), None)
+        };
 
         let key = HotspotKey {
             symbol,
@@ -437,7 +462,8 @@ fn parse_perf_report(
     let mut hotspots: Vec<Hotspot> = aggregated
         .into_iter()
         .map(|(key, (weight, samples))| {
-            let confidence = hotspot_confidence(&key, target_program);
+            let confidence =
+                hotspot_confidence(&key, command_target.as_ref().map_or("", |(_, name)| name));
             let identity = format!(
                 "{}\0{}\0{}\0{}\0{}",
                 METRIC_ID,
@@ -510,6 +536,18 @@ fn parse_perf_report(
         truncated,
         hotspots,
     })
+}
+
+fn redact_live_symbol(symbol: String) -> String {
+    if symbol.len() > 256
+        || symbol
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '/' | '\\' | '='))
+    {
+        "[unknown]".to_owned()
+    } else {
+        symbol
+    }
 }
 
 fn parse_folded_call_paths(report: &str) -> Result<BTreeMap<String, ParsedCallPaths>> {

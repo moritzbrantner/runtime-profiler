@@ -1,5 +1,4 @@
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 #[cfg(unix)]
@@ -358,11 +357,14 @@ fn max_optional(left: Option<u64>, right: Option<u64>) -> Option<u64> {
 }
 
 fn read_resident_memory_kib(pid: u32) -> Option<u64> {
-    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    status.lines().find_map(|line| {
-        let value = line.strip_prefix("VmRSS:")?;
-        value.split_whitespace().next()?.parse().ok()
-    })
+    #[cfg(target_os = "linux")]
+    return crate::live_capture::procfs::resident_memory_kib(pid);
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
 }
 
 pub(crate) fn resident_memory_sampling_supported() -> bool {

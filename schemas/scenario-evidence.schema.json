@@ -13,7 +13,8 @@
       "oneOf": [
         { "$ref": "#/$defs/commandTargetEvidence" },
         { "$ref": "#/$defs/browserJourneyTargetEvidence" },
-        { "$ref": "#/$defs/httpWorkloadTargetEvidence" }
+        { "$ref": "#/$defs/httpWorkloadTargetEvidence" },
+        { "$ref": "#/$defs/liveProcessEvidence" }
       ]
     },
     "run": { "$ref": "scenario.schema.json#/$defs/run" },
@@ -24,6 +25,15 @@
     }
   },
   "$defs": {
+    "liveProcessEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_type", "reproduction_sha256"],
+      "properties": {
+        "target_type": { "const": "live-process" },
+        "reproduction_sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
     "httpWorkloadTargetEvidence": {
       "type": "object",
       "additionalProperties": false,

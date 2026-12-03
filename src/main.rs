@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -41,6 +43,27 @@ enum Commands {
         scenario: PathBuf,
         #[arg(long)]
         output: PathBuf,
+    },
+    /// Sample an explicitly launched local process and mark one diagnostic capture.
+    #[cfg(target_os = "linux")]
+    LiveCapture {
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 250)]
+        interval_ms: u32,
+        #[arg(long, default_value_t = 120)]
+        pre_trigger_windows: u16,
+        #[arg(long, default_value_t = 3_000)]
+        post_trigger_ms: u32,
+        #[arg(long, default_value_t = 120)]
+        capture_timeout_seconds: u64,
+        /// Automatically mark at this elapsed time. Otherwise send SIGUSR1 to the profiler.
+        #[arg(long)]
+        mark_after_ms: Option<u64>,
+        #[arg(long)]
+        no_cpu_stacks: bool,
+        #[arg(required = true, last = true, num_args = 1..)]
+        command: Vec<OsString>,
     },
     /// Verify integrity and compatibility of an evidence bundle.
     Validate {
@@ -116,6 +139,68 @@ fn main() -> Result<()> {
             install_cli_interruption_handlers()?;
             let manifest = capture_bundle(&scenario, &output)?;
             print_json(&manifest)?;
+        }
+        #[cfg(target_os = "linux")]
+        Commands::LiveCapture {
+            output,
+            interval_ms,
+            pre_trigger_windows,
+            post_trigger_ms,
+            capture_timeout_seconds,
+            mark_after_ms,
+            no_cpu_stacks,
+            command,
+        } => {
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use std::time::Duration;
+
+            use runtime_profiler::live_capture::{
+                LiveCaptureConfig, Trigger, capture_owned_command,
+            };
+            use signal_hook::consts::SIGUSR1;
+
+            ensure!(
+                !output.exists(),
+                "refusing to overwrite existing live bundle"
+            );
+            let (program, args) = command
+                .split_first()
+                .context("missing live workload command")?;
+            let mut command = Command::new(program);
+            command.args(args);
+            install_cli_interruption_handlers()?;
+            let signalled = Arc::new(AtomicBool::new(false));
+            let registration = signal_hook::flag::register(SIGUSR1, signalled.clone())?;
+            if mark_after_ms.is_none() {
+                eprintln!(
+                    "Send SIGUSR1 to profiler PID {} to mark a capture.",
+                    std::process::id()
+                );
+            }
+            let config = LiveCaptureConfig {
+                interval_ms,
+                pre_trigger_windows,
+                post_trigger_ms,
+                collect_cpu_stacks: !no_cpu_stacks,
+                ..LiveCaptureConfig::default()
+            };
+            let result = capture_owned_command(
+                command,
+                config,
+                Duration::from_secs(capture_timeout_seconds),
+                |sample| {
+                    if signalled.swap(false, Ordering::Relaxed) {
+                        Some(Trigger::Manual)
+                    } else {
+                        mark_after_ms
+                            .filter(|mark| sample.elapsed_ms >= *mark)
+                            .map(|_| Trigger::Caller)
+                    }
+                },
+            );
+            signal_hook::low_level::unregister(registration);
+            print_json(&result?.write_bundle(&output, None)?)?;
         }
         Commands::Validate { bundle } => {
             let report = validate_bundle(&bundle)?;

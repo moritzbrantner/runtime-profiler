@@ -131,6 +131,11 @@ cargo run -- compare-browser \
 The first capture creates an immutable directory. Choose a new output directory
 for every run; the CLI refuses to overwrite an existing one.
 
+For an ongoing local workload, [live capture](docs/live-capture.md) keeps a
+bounded history of process CPU, memory and numeric workload counters. Mark a
+capture manually or from a caller-owned condition to preserve those windows and
+start post-trigger CPU profiling.
+
 ## Scenario
 
 Bounded local service workloads use an owned dynamic-port fixture and the

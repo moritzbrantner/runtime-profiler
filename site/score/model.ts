@@ -115,8 +115,12 @@ export function shortDigest(digest: string | null): string {
 
 export function currentWorkloadEntries(entries: ScoreEntry[]): ScoreEntry[] {
   const latest = entries.at(-1);
-  if (!latest) return [];
-  if (!latest.workloadDigest) return [latest];
+  if (!latest) {
+    return [];
+  }
+  if (!latest.workloadDigest) {
+    return [latest];
+  }
 
   let identitySource = latest.scenarioDigest ? latest : null;
   if (!identitySource) {
@@ -132,7 +136,9 @@ export function currentWorkloadEntries(entries: ScoreEntry[]): ScoreEntry[] {
       }
     }
   }
-  if (!identitySource?.scenarioDigest) return [latest];
+  if (!identitySource?.scenarioDigest) {
+    return [latest];
+  }
 
   return entries.filter(
     (entry) =>
@@ -150,7 +156,9 @@ export function chartPoints(
   const scored = entries.filter(
     (entry): entry is ScoreEntry & { score: number } => entry.score !== null,
   );
-  if (scored.length === 0) return [];
+  if (scored.length === 0) {
+    return [];
+  }
   const usableWidth = width - padding * 2;
   const usableHeight = height - padding * 2;
   return scored.map((entry, index) => ({
