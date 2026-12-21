@@ -31,10 +31,11 @@ pub(super) fn run(command: &mut Command, kind: Kind) -> Result<Report> {
         .stdout(Stdio::piped())
         .spawn()
         .context("failed to run perf report")?;
-    let result = read(
-        BufReader::new(child.stdout.take().expect("piped perf stdout")),
-        kind,
-    );
+    let result = child
+        .stdout
+        .take()
+        .context("perf report stdout was not piped")
+        .and_then(|stdout| read(BufReader::new(stdout), kind));
     if result.is_err() {
         let _ = child.kill();
     }
