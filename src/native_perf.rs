@@ -234,7 +234,10 @@ fn perf_version() -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let value = String::from_utf8(output.stdout).ok()?;
+    perf_version_from_output(&String::from_utf8(output.stdout).ok()?)
+}
+
+fn perf_version_from_output(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 128 {
         None
@@ -856,29 +859,49 @@ fn source_root(loaded: &LoadedScenario) -> Option<PathBuf> {
     }
 }
 
+/// Descriptive symbolization confidence. perf prefixes flat-report symbols
+/// with a privilege marker (`[.] ` user, `[k] ` kernel); the marker is not part
+/// of the symbol name but does identify kernel frames.
 fn hotspot_confidence(key: &HotspotKey, target_program: &str) -> String {
-    if key.symbol == "[unknown]" || key.symbol == "??" {
+    let (kernel_marker, symbol) = match key.symbol.strip_prefix("[k] ") {
+        Some(symbol) => (true, symbol),
+        None => (
+            false,
+            key.symbol.strip_prefix("[.] ").unwrap_or(&key.symbol),
+        ),
+    };
+    if is_unresolved_symbol(symbol.trim()) {
         return "unresolved".to_owned();
     }
     if let (Some(_), Some(_)) = (&key.source_file, key.line) {
         return "source-location".to_owned();
     }
-    if key
-        .dso
-        .as_deref()
-        .is_some_and(|dso| dso.contains("[kernel") || dso.contains("vmlinux"))
+    if kernel_marker
+        || key
+            .dso
+            .as_deref()
+            .is_some_and(|dso| dso.contains("[kernel") || dso.contains("vmlinux"))
     {
         return "kernel".to_owned();
     }
     if key.dso.as_deref().is_some_and(|dso| {
-        Path::new(dso)
-            .file_name()
-            .and_then(|value| value.to_str())
-            .is_some_and(|name| name != target_program)
+        !matches!(dso, "[unknown]" | "??")
+            && Path::new(dso)
+                .file_name()
+                .and_then(|value| value.to_str())
+                .is_some_and(|name| name != target_program)
     }) {
         return "runtime-or-library".to_owned();
     }
     "symbol-only".to_owned()
+}
+
+/// `[unknown]`, `??`, or a bare code address that perf could not symbolize.
+fn is_unresolved_symbol(symbol: &str) -> bool {
+    matches!(symbol, "" | "[unknown]" | "??")
+        || symbol
+            .strip_prefix("0x")
+            .is_some_and(|hex| !hex.is_empty() && hex.chars().all(|ch| ch.is_ascii_hexdigit()))
 }
 
 fn create_temp_capture_directory() -> Result<TempCaptureDirectory> {
@@ -1149,5 +1172,223 @@ mod tests {
             Some("src/lib.rs")
         );
         assert_eq!(normalize_source_path(Path::new("../escape.rs"), None), None);
+    }
+
+    fn parse(report: &str) -> Result<HotspotsDocument> {
+        parse_perf_report(
+            report,
+            &loaded_scenario(),
+            "perf version test".to_owned(),
+            Some("toolchain-fingerprint".to_owned()),
+        )
+    }
+
+    fn confidence_of<'a>(document: &'a HotspotsDocument, symbol: &str) -> &'a str {
+        &document
+            .hotspots
+            .iter()
+            .find(|hotspot| hotspot.symbol == symbol)
+            .unwrap_or_else(|| panic!("hotspot {symbol} missing"))
+            .confidence
+    }
+
+    #[test]
+    fn confidence_distinguishes_symbolization_classes() {
+        let document = parse(concat!(
+            "1\t10\tsrc/main.rs:10\t[.] resolved\texample\n",
+            "1\t10\t??:0\t[.] symbol_only\texample\n",
+            "1\t10\t??:0\t[.] memcpy\tlibc.so.6\n",
+            "1\t10\t??:0\t[k] do_syscall_64\t[unknown]\n",
+            "1\t10\t??:0\t[.] vmlinux_helper\t[kernel.kallsyms]\n",
+            "1\t10\t??:0\t[.] no_dso\t[unknown]\n",
+            "1\t10\t??:0\t[.] [unknown]\t[unknown]\n",
+            "1\t10\t??:0\t[k] 0xffffffffbb304109\t[unknown]\n",
+            "1\t10\t??:0\t??\texample\n",
+        ))
+        .expect("parse report");
+
+        assert_eq!(confidence_of(&document, "[.] resolved"), "source-location");
+        assert_eq!(confidence_of(&document, "[.] symbol_only"), "symbol-only");
+        assert_eq!(confidence_of(&document, "[.] memcpy"), "runtime-or-library");
+        assert_eq!(confidence_of(&document, "[k] do_syscall_64"), "kernel");
+        assert_eq!(confidence_of(&document, "[.] vmlinux_helper"), "kernel");
+        assert_eq!(confidence_of(&document, "[.] no_dso"), "symbol-only");
+        assert_eq!(confidence_of(&document, "[.] [unknown]"), "unresolved");
+        assert_eq!(
+            confidence_of(&document, "[k] 0xffffffffbb304109"),
+            "unresolved"
+        );
+        assert_eq!(confidence_of(&document, "??"), "unresolved");
+    }
+
+    #[test]
+    fn equal_weights_break_ties_by_symbol_then_location() {
+        let document = parse(concat!(
+            "1\t50\tsrc/b.rs:2\tbeta\texample\n",
+            "1\t50\tsrc/a.rs:9\tbeta\texample\n",
+            "1\t50\tsrc/z.rs:1\talpha\texample\n",
+            "1\t50\tsrc/a.rs:3\tbeta\texample\n",
+        ))
+        .expect("parse report");
+        let order: Vec<_> = document
+            .hotspots
+            .iter()
+            .map(|hotspot| {
+                (
+                    hotspot.symbol.as_str(),
+                    hotspot.source_file.as_deref(),
+                    hotspot.line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("alpha", Some("src/z.rs"), Some(1)),
+                ("beta", Some("src/a.rs"), Some(3)),
+                ("beta", Some("src/a.rs"), Some(9)),
+                ("beta", Some("src/b.rs"), Some(2)),
+            ]
+        );
+
+        // Input order must not influence ids or ordering.
+        let reversed = parse(concat!(
+            "1\t50\tsrc/a.rs:3\tbeta\texample\n",
+            "1\t50\tsrc/z.rs:1\talpha\texample\n",
+            "1\t50\tsrc/a.rs:9\tbeta\texample\n",
+            "1\t50\tsrc/b.rs:2\tbeta\texample\n",
+        ))
+        .expect("parse report");
+        assert_eq!(document.hotspots, reversed.hotspots);
+    }
+
+    #[test]
+    fn empty_and_header_only_reports_are_explicit_zero_sample_evidence() {
+        for report in ["", "# Samples\tPeriod\n#\n\n"] {
+            let document = parse(report).expect("zero-sample report parses");
+            assert_eq!(document.total_samples, 0);
+            assert_eq!(document.total_weight, 0);
+            assert!(document.hotspots.is_empty());
+            assert!(!document.truncated);
+            assert!(document.reason.contains("no samples"));
+        }
+    }
+
+    #[test]
+    fn parser_rejects_malformed_numbers_and_empty_symbols() {
+        for (report, expected) in [
+            (
+                "x\t10\tsrc/main.rs:1\twork\texample\n",
+                "invalid perf sample",
+            ),
+            (
+                "1\t-5\tsrc/main.rs:1\twork\texample\n",
+                "invalid perf period",
+            ),
+            (
+                "1\t10\tsrc/main.rs:1\t \texample\n",
+                "symbol field is empty",
+            ),
+            // A truncated final row loses its trailing columns.
+            (
+                "1\t10\tsrc/main.rs:1\twork\texample\n1\t10\tsrc/",
+                "expected 5",
+            ),
+        ] {
+            let error = parse(report).expect_err("malformed report must fail");
+            assert!(
+                format!("{error:#}").contains(expected),
+                "{report:?}: {error:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn parser_enforces_safety_bounds() {
+        let long_symbol = "s".repeat(MAX_FIELD_BYTES + 1);
+        let error = parse(&format!("1\t1\t??:0\t{long_symbol}\texample\n"))
+            .expect_err("oversized symbol must fail");
+        assert!(error.to_string().contains("byte safety limit"));
+
+        let long_dso = format!("1\t1\t??:0\twork\t{}\n", "d".repeat(MAX_FIELD_BYTES + 1));
+        let error = parse(&long_dso).expect_err("oversized dso must fail");
+        assert!(error.to_string().contains("dso field exceeds"));
+
+        let long_line = format!(
+            "1\t1\t??:0\twork\t{}\n",
+            "d".repeat(MAX_FIELD_BYTES * (REQUESTED_REPORT_FIELDS + 1))
+        );
+        let error = parse(&long_line).expect_err("oversized line must fail");
+        assert!(error.to_string().contains("line exceeds"));
+
+        let many_lines = "#\n".repeat(MAX_REPORT_LINES + 1);
+        let error = parse(&many_lines).expect_err("too many lines must fail");
+        assert!(error.to_string().contains("line safety limit"));
+
+        let oversized = " ".repeat(MAX_REPORT_BYTES + 1);
+        let error = parse(&oversized).expect_err("oversized report must fail");
+        assert!(error.to_string().contains("byte safety limit"));
+
+        let long_path = format!("{}.rs:1", "p".repeat(MAX_FIELD_BYTES));
+        let error = parse(&format!("1\t1\t{long_path}\twork\texample\n"))
+            .expect_err("oversized source location must fail");
+        assert!(error.to_string().contains("source location exceeds"));
+
+        // Escaping relative paths are dropped instead of fabricated.
+        let document =
+            parse("1\t1\t../outside/secret.rs:4\twork\texample\n").expect("parse report");
+        assert_eq!(document.hotspots[0].source_file, None);
+        assert_eq!(document.hotspots[0].line, Some(4));
+    }
+
+    #[test]
+    fn hotspot_entries_are_bounded_with_explicit_truncation() {
+        let report: String = (0..=MAX_HOTSPOTS)
+            .map(|index| format!("1\t{}\t??:0\tsymbol_{index:04}\texample\n", index + 1))
+            .collect();
+        let document = parse(&report).expect("parse report");
+        assert_eq!(document.hotspots.len(), MAX_HOTSPOTS);
+        assert!(document.truncated);
+        // Totals cover all observed rows, not only the retained top-N.
+        assert_eq!(document.total_samples, (MAX_HOTSPOTS + 1) as u64);
+        assert_eq!(
+            document.hotspots[0].symbol,
+            format!("symbol_{MAX_HOTSPOTS:04}")
+        );
+    }
+
+    #[test]
+    fn call_paths_are_bounded_per_hotspot_and_by_depth() {
+        let report: String = (0..=MAX_CALL_PATHS_PER_HOTSPOT)
+            .map(|index| format!("{} main;caller_{index};work\n", index + 1))
+            .collect();
+        let call_paths = parse_folded_call_paths(&report).expect("parse folded call paths");
+        let work = &call_paths["work"];
+        assert_eq!(work.paths.len(), MAX_CALL_PATHS_PER_HOTSPOT);
+        assert!(work.truncated);
+        assert_eq!(
+            work.paths[0].samples,
+            (MAX_CALL_PATHS_PER_HOTSPOT + 1) as u64
+        );
+
+        let deep = (0..=MAX_CALL_PATH_FRAMES)
+            .map(|index| format!("frame_{index}"))
+            .collect::<Vec<_>>()
+            .join(";");
+        let error = parse_folded_call_paths(&format!("1 {deep}\n"))
+            .expect_err("overly deep call path must fail");
+        assert!(error.to_string().contains("frame safety limit"));
+    }
+
+    #[test]
+    fn version_probe_rejects_empty_and_oversized_versions() {
+        let long = format!("perf version {}", "9".repeat(200));
+        assert!(perf_version_from_output("").is_none());
+        assert!(perf_version_from_output("  \n").is_none());
+        assert!(perf_version_from_output(&long).is_none());
+        assert_eq!(
+            perf_version_from_output("perf version 6.8.12\n").as_deref(),
+            Some("perf version 6.8.12")
+        );
     }
 }
