@@ -104,51 +104,60 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
     );
     fs::create_dir_all(output)
         .with_context(|| format!("failed to create bundle directory: {}", output.display()))?;
-    ensure_not_interrupted()?;
 
-    write_json(&output.join("scenario.json"), &scenario.evidence())?;
-    write_json(&output.join("environment.json"), &environment)?;
-    write_json(&output.join("metrics.json"), &metrics)?;
-    write_json(&output.join("hotspots.json"), &hotspots)?;
-    write_json(&output.join("agent-guidance.json"), &guidance)?;
-    if let Some(evidence) = &http_capture {
-        write_json(&output.join(crate::http_workload::ARTIFACT), evidence)?;
-    }
-    if let Some(report) = &raw_native_perf_report {
-        fs::write(output.join(RAW_REPORT_ARTIFACT), report).with_context(|| {
-            format!(
-                "failed to write native-perf report: {}",
-                output.join(RAW_REPORT_ARTIFACT).display()
-            )
-        })?;
-    }
-    if let Some(capture) = &browser_capture {
-        fs::write(output.join(RAW_TRACE_ARTIFACT), &capture.trace).with_context(|| {
-            format!(
-                "failed to write Chromium trace: {}",
-                output.join(RAW_TRACE_ARTIFACT).display()
-            )
-        })?;
-        write_json(&output.join(TRACE_SUMMARY_ARTIFACT), &capture.summary)?;
-        write_json(&output.join(BROWSER_RUNTIME_ARTIFACT), &capture.runtime)?;
-    }
-    ensure_not_interrupted()?;
+    // Never leave a partial bundle behind: the manifest is written last, and any
+    // failure before it removes the directory this capture created.
+    let written = (|| -> Result<BundleManifest> {
+        ensure_not_interrupted()?;
 
-    let mut optional = Vec::new();
-    if raw_native_perf_report.is_some() {
-        optional.push((RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE));
+        write_json(&output.join("scenario.json"), &scenario.evidence())?;
+        write_json(&output.join("environment.json"), &environment)?;
+        write_json(&output.join("metrics.json"), &metrics)?;
+        write_json(&output.join("hotspots.json"), &hotspots)?;
+        write_json(&output.join("agent-guidance.json"), &guidance)?;
+        if let Some(evidence) = &http_capture {
+            write_json(&output.join(crate::http_workload::ARTIFACT), evidence)?;
+        }
+        if let Some(report) = &raw_native_perf_report {
+            fs::write(output.join(RAW_REPORT_ARTIFACT), report).with_context(|| {
+                format!(
+                    "failed to write native-perf report: {}",
+                    output.join(RAW_REPORT_ARTIFACT).display()
+                )
+            })?;
+        }
+        if let Some(capture) = &browser_capture {
+            fs::write(output.join(RAW_TRACE_ARTIFACT), &capture.trace).with_context(|| {
+                format!(
+                    "failed to write Chromium trace: {}",
+                    output.join(RAW_TRACE_ARTIFACT).display()
+                )
+            })?;
+            write_json(&output.join(TRACE_SUMMARY_ARTIFACT), &capture.summary)?;
+            write_json(&output.join(BROWSER_RUNTIME_ARTIFACT), &capture.runtime)?;
+        }
+        ensure_not_interrupted()?;
+
+        let mut optional = Vec::new();
+        if raw_native_perf_report.is_some() {
+            optional.push((RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE));
+        }
+        if browser_capture.is_some() {
+            optional.extend([
+                (RAW_TRACE_ARTIFACT, RAW_TRACE_MEDIA_TYPE),
+                (TRACE_SUMMARY_ARTIFACT, TRACE_SUMMARY_MEDIA_TYPE),
+                (BROWSER_RUNTIME_ARTIFACT, BROWSER_RUNTIME_MEDIA_TYPE),
+            ]);
+        }
+        if http_capture.is_some() {
+            optional.push((crate::http_workload::ARTIFACT, "application/json"));
+        }
+        write_manifest(output, scenario.evidence(), environment, &optional)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_dir_all(output);
     }
-    if browser_capture.is_some() {
-        optional.extend([
-            (RAW_TRACE_ARTIFACT, RAW_TRACE_MEDIA_TYPE),
-            (TRACE_SUMMARY_ARTIFACT, TRACE_SUMMARY_MEDIA_TYPE),
-            (BROWSER_RUNTIME_ARTIFACT, BROWSER_RUNTIME_MEDIA_TYPE),
-        ]);
-    }
-    if http_capture.is_some() {
-        optional.push((crate::http_workload::ARTIFACT, "application/json"));
-    }
-    write_manifest(output, scenario.evidence(), environment, &optional)
+    written
 }
 
 pub(super) fn write_manifest(

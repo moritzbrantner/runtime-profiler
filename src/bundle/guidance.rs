@@ -10,6 +10,7 @@ use crate::contract::{
     MetricsDocument,
 };
 
+const MAX_HOTSPOT_GUIDANCE: usize = 5;
 const MAX_BROWSER_GUIDANCE_PER_KIND: usize = 3;
 const MAX_BROWSER_GUIDANCE_LABEL_CHARS: usize = 120;
 
@@ -46,27 +47,47 @@ pub(super) fn build_guidance(
         .collect();
 
     if hotspots.status == "collected" {
-        observations.extend(hotspots.hotspots.iter().take(5).map(|hotspot| {
+        let collector = bounded_guidance_label(hotspots.collector.as_deref().unwrap_or("profiler"));
+        let top = &hotspots.hotspots[..hotspots.hotspots.len().min(MAX_HOTSPOT_GUIDANCE)];
+        observations.extend(top.iter().map(|hotspot| {
             let location = match (&hotspot.source_file, hotspot.line) {
-                (Some(file), Some(line)) => format!(" at {file}:{line}"),
-                (Some(file), None) => format!(" in {file}"),
+                (Some(file), Some(line)) => format!(" at {}:{line}", bounded_guidance_label(file)),
+                (Some(file), None) => format!(" in {}", bounded_guidance_label(file)),
                 _ => String::new(),
             };
             AgentObservation {
                 id: hotspot.id.clone(),
                 summary: format!(
-                    "Observed {} hotspot `{}`{} with weight {} {} across {} samples ({})",
-                    hotspots.collector.as_deref().unwrap_or("profiler"),
-                    hotspot.symbol,
+                    "Observed {collector} hotspot `{}`{} with weight {} {} ({} of observed weight) across {} samples ({})",
+                    bounded_guidance_label(&hotspot.symbol),
                     location,
                     hotspot.weight,
-                    hotspot.unit,
+                    bounded_guidance_label(&hotspot.unit),
+                    weight_share(hotspot.weight, hotspots.total_weight),
                     hotspot.samples,
-                    hotspot.confidence
+                    bounded_guidance_label(&hotspot.confidence)
                 ),
                 evidence_ref: hotspot.evidence_ref.clone(),
             }
         }));
+        if !top.is_empty() {
+            let covered = top
+                .iter()
+                .fold(0_u64, |sum, hotspot| sum.saturating_add(hotspot.weight));
+            observations.push(AgentObservation {
+                id: "hotspot-coverage".to_owned(),
+                summary: format!(
+                    "The top {} of {}{} {collector} hotspots cover {} of {} observed weight across {} samples",
+                    top.len(),
+                    hotspots.hotspots.len(),
+                    if hotspots.truncated { "+" } else { "" },
+                    weight_share(covered, hotspots.total_weight),
+                    hotspots.total_weight,
+                    hotspots.total_samples
+                ),
+                evidence_ref: "hotspots.json".to_owned(),
+            });
+        }
     }
 
     if let Some(summary) = browser_summary {
@@ -176,6 +197,15 @@ fn summarize_metric(metric: &MetricSummary) -> String {
         metric.unit,
         metric.statistics.sample_count
     )
+}
+
+/// Deterministic integer share with one decimal, e.g. `12.5%`.
+fn weight_share(weight: u64, total: u64) -> String {
+    if total == 0 {
+        return "n/a".to_owned();
+    }
+    let permille = u128::from(weight) * 1_000 / u128::from(total);
+    format!("{}.{}%", permille / 10, permille % 10)
 }
 
 fn bounded_guidance_label(value: &str) -> String {
@@ -300,6 +330,73 @@ mod tests {
                 .collect(),
             limitations: Vec::new(),
         }
+    }
+
+    fn native_hotspots(count: u64) -> HotspotsDocument {
+        let mut document = empty_hotspots();
+        document.status = "collected".to_owned();
+        document.collector = Some("native-perf".to_owned());
+        document.hotspots = (0..count)
+            .map(|index| crate::contract::Hotspot {
+                id: format!("hotspot-{index}"),
+                symbol: if index == 0 {
+                    format!("evil`\n{}", "x".repeat(500))
+                } else {
+                    format!("symbol_{index}")
+                },
+                source_file: (index == 1).then(|| "src/lib.rs".to_owned()),
+                line: (index == 1).then_some(7),
+                dso: None,
+                metric: "native-perf.period".to_owned(),
+                unit: "event-count".to_owned(),
+                weight: 100 - index,
+                samples: 1,
+                confidence: "symbol-only".to_owned(),
+                call_paths: Vec::new(),
+                call_paths_truncated: false,
+                evidence_ref: format!("hotspots.json#hotspot-{index}"),
+            })
+            .collect();
+        document.total_weight = 1_000;
+        document.total_samples = count;
+        document.truncated = true;
+        document
+    }
+
+    #[test]
+    fn native_hotspot_guidance_is_bounded_with_weight_share() {
+        let guidance = build_guidance(&empty_metrics(), &native_hotspots(9), None);
+
+        assert_eq!(guidance.observations.len(), MAX_HOTSPOT_GUIDANCE + 1);
+        let first = &guidance.observations[0];
+        assert!(first.summary.contains("(10.0% of observed weight)"));
+        assert!(!first.summary.contains('\n'));
+        assert!(!first.summary.contains("evil`"));
+        assert!(first.summary.len() < 400);
+        assert!(
+            guidance.observations[1]
+                .summary
+                .contains(" at src/lib.rs:7 ")
+        );
+
+        let coverage = guidance.observations.last().expect("coverage observation");
+        assert_eq!(coverage.id, "hotspot-coverage");
+        assert_eq!(coverage.evidence_ref, "hotspots.json");
+        assert_eq!(
+            coverage.summary,
+            "The top 5 of 9+ native-perf hotspots cover 49.0% of 1000 observed weight across 9 samples"
+        );
+
+        let none = build_guidance(&empty_metrics(), &native_hotspots(0), None);
+        assert!(none.observations.is_empty());
+    }
+
+    #[test]
+    fn weight_share_is_deterministic_and_handles_zero_totals() {
+        assert_eq!(weight_share(1, 3), "33.3%");
+        assert_eq!(weight_share(3, 3), "100.0%");
+        assert_eq!(weight_share(5, 0), "n/a");
+        assert_eq!(weight_share(u64::MAX, u64::MAX), "100.0%");
     }
 
     #[test]

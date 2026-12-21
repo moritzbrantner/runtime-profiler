@@ -85,8 +85,20 @@ For the current native-Rust slice, target toolchain identity uses the ambient `r
 
 Call-path `samples` are observed sampled stack counts, not event-count weights and not elapsed time. They answer which caller-to-callee paths reached an observed hot symbol during the capture; they do not assign the full flat-hotspot event weight to every frame in the path.
 
+Each flat hotspot carries a descriptive `confidence` class:
+
+- `source-location`: symbolized with a repository-relative file and line;
+- `symbol-only`: symbolized in the target, without a usable source location;
+- `runtime-or-library`: symbolized in another shared object (libc, a runtime, a dependency);
+- `kernel`: a kernel frame (perf's `[k]` marker or a kernel DSO);
+- `unresolved`: `[unknown]`, `??`, or a bare code address perf could not symbolize.
+
+Agent guidance lists at most five flat hotspots, each with its share of the total observed weight, plus one `hotspot-coverage` observation stating how much of the total those entries cover and whether the normalized list was truncated. Symbols and paths in guidance are length-bounded and stripped of control characters and backticks.
+
+If capture fails at any point before the manifest is written, the partially written bundle directory is removed; a bundle directory with a manifest always has its complete artifact set.
+
 A hotspot or call path says where sampled execution cost was observed. Neither proves that a frame is the semantic root cause of a regression. Release thresholds and baseline/candidate verdicts remain evaluator or repository policy.
 
 ## Hosted CI
 
-Parser, normalization, compatibility, and bundle-integrity tests are fixture-driven and do not require `perf` permission on an ordinary hosted runner. Environment-specific native capture is valid evidence only when capability detection actually succeeds; a skipped or unavailable native collector is not a green profiling result.
+Parser, normalization, compatibility, and bundle-integrity tests are fixture-driven and do not require `perf` permission on an ordinary hosted runner. `tests/native_perf_fake.rs` drives the full `capture`/`validate` CLI path against a fake `perf` on `PATH`; it proves the collector plumbing and artifact integrity, not that real `perf` capture works on a given host. Environment-specific native capture is valid evidence only when capability detection actually succeeds; a skipped or unavailable native collector is not a green profiling result.
