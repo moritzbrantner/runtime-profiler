@@ -6924,6 +6924,88 @@
         }
       ],
       "reason": null
+    },
+    {
+      "commit": "474a6d818a0b61661c610a984c2594f1038605dd",
+      "parent_commit": "53e240a3302374b5c1f6e89e1ead3a102d1c609f",
+      "timestamp": "2026-12-21T09:05:18Z",
+      "status": "scored",
+      "score": 97,
+      "rating": "good",
+      "average_change_percent": -4.185,
+      "scenario_id": "runtime-profiler-history-self-score-v1",
+      "scenario_digest": "3c0f5cc149bb6f5081014d314a755866639a6ab9d28f9118098ef97d6ca46f87",
+      "environment_fingerprint_schema_version": "runtime-profiler/environment-fingerprint/v1",
+      "environment_fingerprint": "d3218506de6fa4e041151defab368b4445ba41984937f6dff92caad908b70c93",
+      "workload_digest": "sha256:e99b2e5e92ac0ce41535a0a6b660f112320b47281a0a82142573807ef281311c",
+      "metrics": [
+        {
+          "id": "process.max_observed_rss",
+          "unit": "KiB",
+          "score": 90,
+          "average_change_percent": -12.5,
+          "statistics": [
+            {
+              "statistic": "median",
+              "score": 100,
+              "change_percent": 0,
+              "reference": 16,
+              "candidate": 16
+            },
+            {
+              "statistic": "p95",
+              "score": 80,
+              "change_percent": -25,
+              "reference": 16,
+              "candidate": 20
+            }
+          ]
+        },
+        {
+          "id": "process.success_rate",
+          "unit": "ratio",
+          "score": 100,
+          "average_change_percent": 0,
+          "statistics": [
+            {
+              "statistic": "mean",
+              "score": 100,
+              "change_percent": 0,
+              "reference": 1,
+              "candidate": 1
+            }
+          ]
+        },
+        {
+          "id": "process.wall_time",
+          "unit": "ms",
+          "score": 100,
+          "average_change_percent": -0.055,
+          "statistics": [
+            {
+              "statistic": "median",
+              "score": 100,
+              "change_percent": -0.114,
+              "reference": 5.20383,
+              "candidate": 5.209752
+            },
+            {
+              "statistic": "p95",
+              "score": 100,
+              "change_percent": 0.004,
+              "reference": 5.254249,
+              "candidate": 5.254061
+            }
+          ]
+        }
+      ],
+      "excluded_metrics": [
+        {
+          "id": "process.max_rss",
+          "reason": "compatibility alias of process.max_observed_rss; excluded to avoid double-weighting"
+        }
+      ],
+      "reason": null
     }
   ]
 }
