@@ -117,6 +117,11 @@ fn assess_recorded_identity(
         &mut missing,
     );
 
+    if [reference_hotspots, candidate_hotspots].iter().any(|doc| {
+        doc.symbolization_mode.as_deref() == Some(crate::native_perf::PARTIAL_SYMBOLIZATION)
+    }) {
+        missing.push("strict comparison requires complete perf report inputs".to_owned());
+    }
     if reference_hotspots.status != "collected" || candidate_hotspots.status != "collected" {
         missing
             .push("both bundles must contain successfully collected hotspot evidence".to_owned());
