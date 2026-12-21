@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://runtime-profiler.local/schemas/javascript-runtime.schema.json",
+  "title": "runtime-profiler JavaScript runtime summary v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "runtime", "runtime_version", "cpu", "heap"],
+  "properties": {
+    "schema_version": { "const": "runtime-profiler/javascript-runtime/v1" },
+    "runtime": { "enum": ["bun", "node"] },
+    "runtime_version": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sample_count",
+        "sampling_interval_us",
+        "profiled_duration_us",
+        "node_count",
+        "evidence_ref"
+      ],
+      "properties": {
+        "sample_count": { "type": "integer", "minimum": 0 },
+        "sampling_interval_us": { "type": "integer", "minimum": 1 },
+        "profiled_duration_us": { "type": "integer", "minimum": 0 },
+        "node_count": { "type": "integer", "minimum": 0 },
+        "evidence_ref": { "const": "javascript-cpu.cpuprofile" }
+      }
+    },
+    "heap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "total_bytes",
+        "object_count",
+        "sample_count",
+        "sampling_interval_bytes",
+        "entries",
+        "truncated",
+        "evidence_ref"
+      ],
+      "properties": {
+        "format": { "enum": ["heap-snapshot", "sampling-heap-profile"] },
+        "total_bytes": { "type": "integer", "minimum": 0 },
+        "object_count": { "type": ["integer", "null"], "minimum": 0 },
+        "sample_count": { "type": ["integer", "null"], "minimum": 0 },
+        "sampling_interval_bytes": { "type": ["integer", "null"], "minimum": 1 },
+        "entries": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "name", "source_file", "line", "bytes", "count", "evidence_ref"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^heap-[a-f0-9]{64}$" },
+              "kind": { "type": "string", "minLength": 1 },
+              "name": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "source_file": { "type": ["string", "null"] },
+              "line": { "type": ["integer", "null"], "minimum": 1 },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "count": { "type": "integer", "minimum": 0 },
+              "evidence_ref": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "truncated": { "type": "boolean" },
+        "evidence_ref": { "const": "javascript-heap.heapprofile" }
+      }
+    }
+  }
+}

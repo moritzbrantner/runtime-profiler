@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::environment::detect_environment;
 use super::guidance::build_guidance;
-use super::{REQUIRED_ARTIFACTS, write_json};
+use super::{REQUIRED_ARTIFACTS, json_bytes, write_json};
 use crate::browser_chromium::{
     BROWSER_RUNTIME_ARTIFACT, BROWSER_RUNTIME_MEDIA_TYPE, RAW_TRACE_ARTIFACT, RAW_TRACE_MEDIA_TYPE,
     TRACE_SUMMARY_ARTIFACT, TRACE_SUMMARY_MEDIA_TYPE, capture_browser_chromium,
@@ -34,7 +34,7 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
     let environment = detect_environment()?;
     ensure_not_interrupted()?;
 
-    let (metrics, http_capture) = match scenario.scenario.target {
+    let (mut metrics, http_capture) = match scenario.scenario.target {
         Target::Command { .. } => (capture_metrics(&scenario)?, None),
         Target::HttpWorkload { .. } => {
             let (metrics, evidence) = crate::http_workload::capture_http(&scenario)?;
@@ -52,13 +52,61 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
     };
     ensure_not_interrupted()?;
 
-    let (hotspots, raw_native_perf_report) = if scenario
-        .scenario
-        .collectors
-        .contains(&Collector::NativePerf)
-    {
+    // Runtime-adapter artifacts written verbatim: (path, media type, bytes).
+    let mut runtime_artifacts: Vec<(&str, &str, Vec<u8>)> = Vec::new();
+    let collectors = &scenario.scenario.collectors;
+    let (hotspots, raw_native_perf_report) = if collectors.contains(&Collector::NativePerf) {
         let capture = capture_native_perf(&scenario)?;
         (capture.hotspots, Some(capture.raw_report))
+    } else if collectors.contains(&Collector::JavascriptProfile) {
+        use crate::javascript_profile as js;
+        let capture = js::capture_javascript_profile(&scenario)?;
+        metrics.metrics.extend(capture.metrics);
+        runtime_artifacts.extend([
+            (
+                js::RAW_CPU_ARTIFACT,
+                js::MEDIA_TYPE,
+                capture.raw_cpu_profile,
+            ),
+            (
+                js::RAW_HEAP_ARTIFACT,
+                js::MEDIA_TYPE,
+                capture.raw_heap_profile,
+            ),
+            (
+                js::RUNTIME_ARTIFACT,
+                js::MEDIA_TYPE,
+                json_bytes(&capture.runtime)?,
+            ),
+        ]);
+        (capture.hotspots, None)
+    } else if collectors.contains(&Collector::DotnetEventpipe) {
+        use crate::dotnet_eventpipe as dotnet;
+        let capture = dotnet::capture_dotnet_eventpipe(&scenario)?;
+        metrics.metrics.extend(capture.metrics);
+        runtime_artifacts.extend([
+            (
+                dotnet::RAW_COUNTERS_ARTIFACT,
+                dotnet::JSON_MEDIA_TYPE,
+                capture.raw_counters,
+            ),
+            (
+                dotnet::RAW_TRACE_ARTIFACT,
+                dotnet::NETTRACE_MEDIA_TYPE,
+                capture.raw_trace,
+            ),
+            (
+                dotnet::RAW_SPEEDSCOPE_ARTIFACT,
+                dotnet::JSON_MEDIA_TYPE,
+                capture.raw_speedscope,
+            ),
+            (
+                dotnet::RUNTIME_ARTIFACT,
+                dotnet::JSON_MEDIA_TYPE,
+                json_bytes(&capture.runtime)?,
+            ),
+        ]);
+        (capture.hotspots, None)
     } else {
         (
             HotspotsDocument {
@@ -126,6 +174,14 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
                 )
             })?;
         }
+        for (path, _, bytes) in &runtime_artifacts {
+            fs::write(output.join(path), bytes).with_context(|| {
+                format!(
+                    "failed to write runtime artifact: {}",
+                    output.join(path).display()
+                )
+            })?;
+        }
         if let Some(capture) = &browser_capture {
             fs::write(output.join(RAW_TRACE_ARTIFACT), &capture.trace).with_context(|| {
                 format!(
@@ -142,6 +198,11 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
         if raw_native_perf_report.is_some() {
             optional.push((RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE));
         }
+        optional.extend(
+            runtime_artifacts
+                .iter()
+                .map(|(path, media_type, _)| (*path, *media_type)),
+        );
         if browser_capture.is_some() {
             optional.extend([
                 (RAW_TRACE_ARTIFACT, RAW_TRACE_MEDIA_TYPE),

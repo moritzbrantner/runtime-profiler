@@ -24,15 +24,26 @@
     "collectors": {
       "type": "array",
       "minItems": 1,
-      "items": { "enum": ["process", "native-perf", "browser-chromium", "http-curl"] },
+      "items": { "enum": ["process", "native-perf", "browser-chromium", "http-curl", "javascript-profile", "dotnet-eventpipe"] },
       "default": ["process"]
     }
   },
   "allOf": [
     {
+      "properties": {
+        "collectors": {
+          "minContains": 0,
+          "maxContains": 1,
+          "contains": { "enum": ["native-perf", "javascript-profile", "dotnet-eventpipe"] }
+        }
+      }
+    },
+    {
       "if": {
         "properties": {
-          "collectors": { "contains": { "const": "native-perf" } }
+          "collectors": {
+            "contains": { "enum": ["native-perf", "javascript-profile", "dotnet-eventpipe"] }
+          }
         },
         "required": ["collectors"]
       },
@@ -73,7 +84,7 @@
         "properties": {
           "collectors": {
             "type": "array",
-            "items": { "enum": ["process", "native-perf", "http-curl"] }
+            "items": { "enum": ["process", "native-perf", "http-curl", "javascript-profile", "dotnet-eventpipe"] }
           }
         }
       }

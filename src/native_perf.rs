@@ -822,7 +822,7 @@ fn normalize_source_location(
     Ok((normalized, line))
 }
 
-fn normalize_source_path(path: &Path, root: Option<&Path>) -> Option<String> {
+pub(crate) fn normalize_source_path(path: &Path, root: Option<&Path>) -> Option<String> {
     if path.is_absolute() {
         if let Some(root) = root {
             if let Ok(relative) = path.strip_prefix(root) {
@@ -855,7 +855,7 @@ fn safe_relative_path(path: &Path) -> Option<String> {
     }
 }
 
-fn source_root(loaded: &LoadedScenario) -> Option<PathBuf> {
+pub(crate) fn source_root(loaded: &LoadedScenario) -> Option<PathBuf> {
     let scenario_directory = loaded
         .source_path
         .parent()

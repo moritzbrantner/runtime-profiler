@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -292,8 +293,12 @@ fn detect() -> DetectionReport {
         },
     );
     collectors.insert(
-        "dotnet-eventpipe".to_owned(),
-        planned_detection("dotnet", "planned .NET EventPipe adapter"),
+        runtime_profiler::dotnet_eventpipe::COLLECTOR_ID.to_owned(),
+        runtime_profiler::dotnet_eventpipe::detect_dotnet_eventpipe(),
+    );
+    collectors.insert(
+        runtime_profiler::javascript_profile::COLLECTOR_ID.to_owned(),
+        runtime_profiler::javascript_profile::detect_javascript_profile(),
     );
     collectors.insert(
         runtime_profiler::native_perf::COLLECTOR_ID.to_owned(),
@@ -313,32 +318,6 @@ fn detect() -> DetectionReport {
         platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
         collectors,
     }
-}
-
-fn planned_detection(program: &str, adapter: &str) -> Detection {
-    let prerequisite = program_available(program);
-    Detection {
-        available: false,
-        reason: format!(
-            "not implemented in 0.1: {adapter}; prerequisite `{program}` {}",
-            if prerequisite {
-                "detected"
-            } else {
-                "not detected"
-            }
-        ),
-        tool_version: None,
-    }
-}
-
-fn program_available(program: &str) -> bool {
-    Command::new(program)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok()
 }
 
 fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {

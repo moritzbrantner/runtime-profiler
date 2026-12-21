@@ -30,9 +30,10 @@ represented as one self-contained evidence bundle.
 
 ## Phase 3 — Runtime-specific profiling
 
-- [ ] .NET EventPipe adapter (`dotnet-counters`, `dotnet-trace`, GC dumps).
+- [x] .NET EventPipe adapter (`dotnet-counters`, `dotnet-trace`); see [runtime adapters](docs/runtime-adapters.md).
+- [ ] .NET GC heap dumps (`dotnet-gcdump`).
 - [ ] Rust/native pprof or `perf` adapter with symbolization metadata.
-- [ ] Bun/JavaScript CPU and heap profile adapter.
+- [x] Bun/JavaScript CPU and heap profile adapter (`javascript-profile`).
 - [ ] Standard hotspot contract with symbol, file, line, and confidence.
 
 Exit criterion: slow or resource-heavy service behavior can be traced to a

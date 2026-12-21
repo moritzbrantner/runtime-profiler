@@ -37,6 +37,21 @@ test("browser validator accepts optional native perf evidence", async () => {
   assert.deepEqual(report.diagnostics, []);
 });
 
+test("browser validator rejects runtime-adapter artifacts the scenario did not request", async () => {
+  const fixture = await bundleFixture({ nativePerf: true, strayJavascriptProfile: true });
+  const report = await validateBundleUrl(manifestUrl, {
+    fetchImpl: fakeFetch(fixture.responses),
+    cryptoImpl: webcrypto,
+  });
+
+  assert.equal(report.valid, false);
+  assert.ok(
+    report.diagnostics.includes(
+      "scenario unexpectedly contains `javascript-cpu.cpuprofile` without requesting its collector",
+    ),
+  );
+});
+
 test("browser validator accepts Chromium journey evidence", async () => {
   const fixture = await bundleFixture({ browser: true });
   const report = await validateBundleUrl(manifestUrl, {
@@ -114,6 +129,7 @@ async function bundleFixture({
   partialToolchain = false,
   browser = false,
   http = false,
+  strayJavascriptProfile = false,
 } = {}) {
   const nativeHotspots = nativePerf
     ? {
@@ -311,6 +327,17 @@ async function bundleFixture({
     files.push({
       path,
       media_type: "text/tab-separated-values; charset=utf-8",
+      sha256: await sha256(encoder.encode(text), webcrypto),
+    });
+  }
+
+  if (strayJavascriptProfile) {
+    const path = "javascript-cpu.cpuprofile";
+    const text = '{"nodes":[]}\n';
+    responses.set(`https://example.test/bundle/${path}`, text);
+    files.push({
+      path,
+      media_type: "application/json",
       sha256: await sha256(encoder.encode(text), webcrypto),
     });
   }

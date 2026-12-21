@@ -174,6 +174,19 @@ pub enum Collector {
     NativePerf,
     BrowserChromium,
     HttpCurl,
+    JavascriptProfile,
+    DotnetEventpipe,
+}
+
+impl Collector {
+    /// Collectors that own `hotspots.json`; a scenario may request at most one.
+    #[must_use]
+    pub const fn is_hotspot_collector(self) -> bool {
+        matches!(
+            self,
+            Self::NativePerf | Self::JavascriptProfile | Self::DotnetEventpipe
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
