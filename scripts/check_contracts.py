@@ -79,6 +79,20 @@ def check_http_example() -> None:
     assert not validator.is_valid(invalid), "HTTP requires its own collector"
 
 
+def check_runtime_adapter_collectors() -> None:
+    validator = Draft202012Validator(load_json(SCHEMAS / "scenario.schema.json"))
+    scenario = load_json(ROOT / "examples" / "command.json")
+    for collector in ["javascript-profile", "dotnet-eventpipe"]:
+        validator.validate({**scenario, "collectors": ["process", collector]})
+        assert not validator.is_valid({**scenario, "collectors": [collector]}), (
+            f"{collector} requires the process collector"
+        )
+    assert not validator.is_valid(
+        {**scenario, "collectors": ["process", "native-perf", "javascript-profile"]}
+    ), "hotspot collectors are mutually exclusive"
+    validator.validate(scenario)
+
+
 def agent_evidence_validator() -> Draft202012Validator:
     schema_bytes = AGENT_EVIDENCE_SCHEMA.read_bytes()
     actual_sha256 = hashlib.sha256(schema_bytes).hexdigest()
@@ -157,6 +171,9 @@ def check_required_files() -> None:
         "schemas/browser-runtime.schema.json",
         "schemas/agent-guidance.schema.json",
         "schemas/http-workload.schema.json",
+        "schemas/javascript-runtime.schema.json",
+        "schemas/dotnet-runtime.schema.json",
+        "docs/runtime-adapters.md",
         "examples/http-workload.json",
         "examples/http-fixture.py",
         "docs/http-workloads.md",
@@ -185,6 +202,7 @@ def main() -> None:
         check_fingerprint_schema_version(SCHEMAS / name)
     check_example()
     check_http_example()
+    check_runtime_adapter_collectors()
     check_live_capture_fixture()
     check_agent_evidence_contract(args.evidence_reference)
     check_required_files()

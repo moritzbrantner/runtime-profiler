@@ -50,6 +50,13 @@ impl LoadedScenario {
                     Collector::NativePerf => native_perf::collector_plan(),
                     Collector::BrowserChromium => browser_chromium::collector_plan(),
                     Collector::HttpCurl => crate::http_workload::collector_plan(),
+                    Collector::JavascriptProfile => {
+                        crate::javascript_profile::collector_plan(match &self.scenario.target {
+                            Target::Command { program, .. } => Some(program.as_str()),
+                            _ => None,
+                        })
+                    }
+                    Collector::DotnetEventpipe => crate::dotnet_eventpipe::collector_plan(),
                 })
                 .collect(),
             warmup_iterations: self.scenario.run.warmup_iterations,
@@ -227,10 +234,25 @@ fn validate_command_target(
             .any(|collector| matches!(collector, Collector::BrowserChromium | Collector::HttpCurl)),
         "browser-chromium and http-curl require their matching targets"
     );
-    if scenario.collectors.contains(&Collector::NativePerf) {
+    let hotspot_collectors = scenario
+        .collectors
+        .iter()
+        .filter(|collector| collector.is_hotspot_collector())
+        .count();
+    ensure!(
+        hotspot_collectors <= 1,
+        "native-perf, javascript-profile, and dotnet-eventpipe each own hotspots.json; request at most one"
+    );
+    if hotspot_collectors == 1 {
         ensure!(
             scenario.collectors.contains(&Collector::Process),
-            "native-perf currently requires the process collector so runtime evidence remains comparable"
+            "native-perf, javascript-profile, and dotnet-eventpipe currently require the process collector so runtime evidence remains comparable"
+        );
+    }
+    if scenario.collectors.contains(&Collector::JavascriptProfile) {
+        ensure!(
+            crate::javascript_profile::runtime_for_program(program).is_some(),
+            "javascript-profile requires a `bun` or `node` command target"
         );
     }
     ensure!(
@@ -390,6 +412,30 @@ mod tests {
         let mut scenario = valid_scenario();
         scenario.collectors = vec![Collector::NativePerf];
         assert!(validate_scenario(&scenario).is_err());
+    }
+
+    #[test]
+    fn javascript_profile_requires_a_javascript_runtime_target() {
+        let mut scenario = valid_scenario();
+        scenario.collectors.push(Collector::JavascriptProfile);
+        assert!(validate_scenario(&scenario).is_err());
+        if let Target::Command { program, .. } = &mut scenario.target {
+            *program = "bun".to_owned();
+        }
+        assert!(validate_scenario(&scenario).is_ok());
+    }
+
+    #[test]
+    fn rejects_more_than_one_hotspot_collector() {
+        let mut scenario = valid_scenario();
+        scenario
+            .collectors
+            .extend([Collector::NativePerf, Collector::DotnetEventpipe]);
+        assert!(validate_scenario(&scenario).is_err());
+        scenario.collectors = vec![Collector::DotnetEventpipe];
+        assert!(validate_scenario(&scenario).is_err());
+        scenario.collectors = vec![Collector::Process, Collector::DotnetEventpipe];
+        assert!(validate_scenario(&scenario).is_ok());
     }
 
     #[test]

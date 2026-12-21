@@ -8,10 +8,13 @@ pub mod capture;
 pub mod chromium_trace;
 pub mod contract;
 pub mod digest;
+pub mod dotnet_eventpipe;
 pub mod evidence;
 pub mod hotspot_compare;
+pub mod javascript_profile;
 pub mod live_capture;
 pub mod native_perf;
+mod runtime_adapter;
 pub mod scenario;
 pub mod score;
 

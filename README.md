@@ -180,6 +180,10 @@ Browser-journey bundles additionally contain integrity-checked
 normalized summary is the bounded surface used for browser guidance and strict
 comparison identity.
 
+`javascript-profile` (Bun/Node) and `dotnet-eventpipe` (.NET) bundles keep their
+raw runtime profiles next to a bounded `javascript-runtime.json` or
+`dotnet-runtime.json` summary; see [Managed-runtime adapters](docs/runtime-adapters.md).
+
 The native bundle is the authoritative profiler artifact. When another
 component needs a neutral reference, `evidence-reference` first validates the
 bundle and then emits `agent.evidence/v1` with:

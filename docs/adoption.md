@@ -181,11 +181,11 @@ The journey module exports `run({ page })` and connects to its own deterministic
 }
 ```
 
-The service must bind `127.0.0.1` on an OS-assigned port and write that port to `RUNTIME_PROFILER_PORT_FILE`; see [http-workloads.md](http-workloads.md). This yields request latency, status, and throughput evidence only. The .NET EventPipe adapter (`dotnet-counters`, `dotnet-trace`, GC evidence) is not implemented and `detect` reports `dotnet-eventpipe` as unavailable.
+The service must bind `127.0.0.1` on an OS-assigned port and write that port to `RUNTIME_PROFILER_PORT_FILE`; see [http-workloads.md](http-workloads.md). This yields request latency, status, and throughput evidence only. For .NET hotspots and GC counters, drive a workload that runs to completion (for example a replay or benchmark harness) as a `command` scenario with the `dotnet-eventpipe` collector; see [runtime-adapters.md](runtime-adapters.md).
 
 ### Expo / mobile
 
-No mobile or Expo runtime adapter exists. Device startup, frame stalls, and on-device CPU/memory cannot be captured by runtime-profiler today and must be reported as unavailable, not inferred from other measurements. A deterministic pure-JavaScript workload in the app (for example a data-transform module driven by a Node or Bun harness) can be profiled as an ordinary `command` scenario with the `process` collector; that evidence describes the harness process, not the mobile app runtime.
+No mobile or Expo runtime adapter exists. Device startup, frame stalls, and on-device CPU/memory cannot be captured by runtime-profiler today and must be reported as unavailable, not inferred from other measurements. A deterministic pure-JavaScript workload in the app (for example a data-transform module driven by a Node or Bun harness) can be profiled as an ordinary `command` scenario with the `process` and `javascript-profile` collectors; that evidence describes the harness process, not the mobile app runtime.
 
 ## Reference and candidate capture
 

@@ -61,6 +61,8 @@ const OPTIONAL_DOCUMENT_ARTIFACTS = new Map([
   ["http-workload.json", "runtime-profiler/http-workload/v1"],
   ["chromium-trace-summary.json", "runtime-profiler/chromium-trace-summary/v1"],
   ["browser-runtime.json", "runtime-profiler/browser-runtime/v1"],
+  ["javascript-runtime.json", "runtime-profiler/javascript-runtime/v1"],
+  ["dotnet-runtime.json", "runtime-profiler/dotnet-runtime/v1"],
 ]);
 const DOCUMENT_ARTIFACTS = new Map([
   ...REQUIRED_DOCUMENT_ARTIFACTS,
@@ -69,6 +71,11 @@ const DOCUMENT_ARTIFACTS = new Map([
 const OPTIONAL_ARTIFACTS = new Set([
   "native-perf-report.tsv",
   "chromium-trace.json",
+  "javascript-cpu.cpuprofile",
+  "javascript-heap.heapprofile",
+  "dotnet-counters.json",
+  "dotnet-trace.nettrace",
+  "dotnet-trace.speedscope.json",
   ...OPTIONAL_DOCUMENT_ARTIFACTS.keys(),
 ]);
 
@@ -266,7 +273,7 @@ export function validateDocuments(
     diagnostics.push("agent guidance identity is incompatible with manifest");
   }
 
-  validateNativePerf(manifest, scenario ?? null, documents["hotspots.json"] ?? null, diagnostics);
+  validateHotspotCollector(manifest, scenario ?? null, documents["hotspots.json"] ?? null, diagnostics);
   validateBrowserJourney(manifest, scenario ?? null, metrics ?? null, documents, diagnostics);
   validateHttpWorkload(manifest, scenario ?? null, documents["http-workload.json"] ?? null, diagnostics);
   return diagnostics;
@@ -312,21 +319,47 @@ function validateHttpWorkload(
   }
 }
 
-function validateNativePerf(
+/** Hotspot collectors and the artifacts their bundles must carry. */
+const HOTSPOT_COLLECTORS: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ["native-perf", ["native-perf-report.tsv"]],
+  [
+    "javascript-profile",
+    ["javascript-cpu.cpuprofile", "javascript-heap.heapprofile", "javascript-runtime.json"],
+  ],
+  [
+    "dotnet-eventpipe",
+    [
+      "dotnet-counters.json",
+      "dotnet-trace.nettrace",
+      "dotnet-trace.speedscope.json",
+      "dotnet-runtime.json",
+    ],
+  ],
+];
+
+function validateHotspotCollector(
   manifest: JsonRecord,
   scenario: JsonRecord | null,
   hotspots: JsonRecord | null,
   diagnostics: string[],
 ): void {
-  const collectors = records(scenario?.collectors);
   const collectorNames = Array.isArray(scenario?.collectors) ? scenario.collectors : [];
-  void collectors;
-  const nativeRequested = collectorNames.includes("native-perf");
-  const rawPerfPresent = hasArtifact(manifest, "native-perf-report.tsv");
-  if (nativeRequested) {
+  const requested = HOTSPOT_COLLECTORS.find(([id]) => collectorNames.includes(id));
+  for (const [id, artifacts] of HOTSPOT_COLLECTORS) {
+    if (requested?.[0] === id) {
+      continue;
+    }
+    for (const artifact of artifacts) {
+      if (hasArtifact(manifest, artifact)) {
+        diagnostics.push(`scenario unexpectedly contains \`${artifact}\` without requesting its collector`);
+      }
+    }
+  }
+  if (requested) {
+    const [id, artifacts] = requested;
     if (
       hotspots?.status !== "collected" ||
-      hotspots?.collector !== "native-perf" ||
+      hotspots?.collector !== id ||
       !hotspots?.tool_version ||
       !hotspots?.event ||
       !hotspots?.metric ||
@@ -335,7 +368,7 @@ function validateNativePerf(
       Number(hotspots?.sample_period) <= 0 ||
       !hotspots?.symbolization_mode
     ) {
-      diagnostics.push("native-perf scenario does not contain complete native-perf hotspot evidence");
+      diagnostics.push(`${id} scenario does not contain complete ${id} hotspot evidence`);
     }
     const toolchainFields = [
       hotspots?.target_toolchain_kind,
@@ -347,24 +380,21 @@ function validateNativePerf(
       toolchainFieldsPresent.some((present) => present) &&
       !toolchainFieldsPresent.every((present) => present)
     ) {
-      diagnostics.push("native-perf target toolchain identity is only partially recorded");
+      diagnostics.push(`${id} target toolchain identity is only partially recorded`);
     }
     if (
       typeof hotspots?.target_toolchain_fingerprint === "string" &&
       !/^[a-f0-9]{64}$/.test(hotspots.target_toolchain_fingerprint)
     ) {
-      diagnostics.push("native-perf target toolchain fingerprint is malformed");
+      diagnostics.push(`${id} target toolchain fingerprint is malformed`);
     }
-    if (!rawPerfPresent) {
-      diagnostics.push("native-perf scenario is missing its raw perf report artifact");
+    for (const artifact of artifacts) {
+      if (!hasArtifact(manifest, artifact)) {
+        diagnostics.push(`${id} scenario is missing its \`${artifact}\` artifact`);
+      }
     }
-  } else {
-    if (rawPerfPresent) {
-      diagnostics.push("non-native scenario unexpectedly contains native-perf raw evidence");
-    }
-    if (hotspots?.status === "collected" || hotspots?.collector) {
-      diagnostics.push("non-native scenario unexpectedly claims collected native hotspot evidence");
-    }
+  } else if (hotspots?.status === "collected" || hotspots?.collector) {
+    diagnostics.push("scenario without a hotspot collector unexpectedly claims collected hotspot evidence");
   }
 }
 

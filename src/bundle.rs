@@ -17,6 +17,7 @@ use crate::browser_chromium::{
     TRACE_SUMMARY_ARTIFACT, TRACE_SUMMARY_MEDIA_TYPE,
 };
 use crate::native_perf::{RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE};
+use crate::{dotnet_eventpipe, javascript_profile};
 
 pub use create::capture_bundle;
 pub use guidance::render_agent_guidance;
@@ -29,7 +30,35 @@ const REQUIRED_ARTIFACTS: [(&str, &str); 5] = [
     ("hotspots.json", "application/json"),
     ("agent-guidance.json", "application/json"),
 ];
-const OPTIONAL_ARTIFACTS: [(&str, &str); 6] = [
+const OPTIONAL_ARTIFACTS: [(&str, &str); 13] = [
+    (
+        javascript_profile::RAW_CPU_ARTIFACT,
+        javascript_profile::MEDIA_TYPE,
+    ),
+    (
+        javascript_profile::RAW_HEAP_ARTIFACT,
+        javascript_profile::MEDIA_TYPE,
+    ),
+    (
+        javascript_profile::RUNTIME_ARTIFACT,
+        javascript_profile::MEDIA_TYPE,
+    ),
+    (
+        dotnet_eventpipe::RAW_COUNTERS_ARTIFACT,
+        dotnet_eventpipe::JSON_MEDIA_TYPE,
+    ),
+    (
+        dotnet_eventpipe::RAW_TRACE_ARTIFACT,
+        dotnet_eventpipe::NETTRACE_MEDIA_TYPE,
+    ),
+    (
+        dotnet_eventpipe::RAW_SPEEDSCOPE_ARTIFACT,
+        dotnet_eventpipe::JSON_MEDIA_TYPE,
+    ),
+    (
+        dotnet_eventpipe::RUNTIME_ARTIFACT,
+        dotnet_eventpipe::JSON_MEDIA_TYPE,
+    ),
     (crate::live_capture::LIVE_ARTIFACT, "application/json"),
     (crate::http_workload::ARTIFACT, "application/json"),
     (RAW_REPORT_ARTIFACT, RAW_REPORT_MEDIA_TYPE),
@@ -39,10 +68,15 @@ const OPTIONAL_ARTIFACTS: [(&str, &str); 6] = [
 ];
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let mut bytes = serde_json::to_vec_pretty(value)
+    let bytes = json_bytes(value)
         .with_context(|| format!("failed to serialize artifact: {}", path.display()))?;
-    bytes.push(b'\n');
     fs::write(path, bytes).with_context(|| format!("failed to write artifact: {}", path.display()))
+}
+
+fn json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {

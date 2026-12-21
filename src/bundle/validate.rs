@@ -19,6 +19,7 @@ use crate::contract::{
 use crate::digest::sha256_file;
 use crate::live_capture::{LIVE_ARTIFACT, MAX_LIVE_ARTIFACT_BYTES};
 use crate::native_perf::{COLLECTOR_ID as NATIVE_PERF_COLLECTOR_ID, RAW_REPORT_ARTIFACT};
+use crate::{dotnet_eventpipe, javascript_profile};
 
 /// A validation report with the documents parsed to produce it, so callers
 /// that need them next do not read and parse the same files a second time.
@@ -163,6 +164,7 @@ fn validate_documents(bundle: &Path) -> Result<ValidatedDocuments> {
             diagnostics.push("live capture evidence requires a live process target".to_owned());
         }
         validate_hotspot_artifacts(&scenario, &manifest, &hotspots, &mut diagnostics);
+        validate_runtime_summaries(bundle, &manifest, &mut diagnostics);
     }
     validate_browser_artifacts(bundle, &scenario, &manifest, &metrics, &mut diagnostics)?;
     let http_present = manifest
@@ -228,24 +230,35 @@ fn validate_hotspot_artifacts(
     hotspots: &HotspotsDocument,
     diagnostics: &mut Vec<String>,
 ) {
-    let native_requested = scenario.collectors.contains(&Collector::NativePerf);
-    let raw_report_present = manifest
-        .files
+    let present = |path: &str| manifest.files.iter().any(|artifact| artifact.path == path);
+    let requested = HOTSPOT_COLLECTORS
         .iter()
-        .any(|artifact| artifact.path == RAW_REPORT_ARTIFACT);
-
-    if native_requested {
-        if hotspots.status != "collected"
-            || hotspots.collector.as_deref() != Some(NATIVE_PERF_COLLECTOR_ID)
-        {
-            diagnostics.push(
-                "native-perf scenario does not contain collected native-perf hotspot evidence"
-                    .to_owned(),
-            );
+        .find(|(collector, _, _)| scenario.collectors.contains(collector));
+    for (collector, _, artifacts) in HOTSPOT_COLLECTORS {
+        if requested.is_some_and(|(requested, _, _)| *requested == collector) {
+            continue;
         }
-        if !raw_report_present {
-            diagnostics
-                .push("native-perf scenario is missing its raw perf report artifact".to_owned());
+        for artifact in artifacts {
+            if present(artifact) {
+                diagnostics.push(format!(
+                    "scenario unexpectedly contains `{artifact}` without requesting its collector"
+                ));
+            }
+        }
+    }
+
+    if let Some((_, collector_id, artifacts)) = requested {
+        if hotspots.status != "collected" || hotspots.collector.as_deref() != Some(collector_id) {
+            diagnostics.push(format!(
+                "{collector_id} scenario does not contain collected {collector_id} hotspot evidence"
+            ));
+        }
+        for artifact in *artifacts {
+            if !present(artifact) {
+                diagnostics.push(format!(
+                    "{collector_id} scenario is missing its `{artifact}` artifact"
+                ));
+            }
         }
         if hotspots.tool_version.is_none()
             || hotspots.event.is_none()
@@ -254,10 +267,9 @@ fn validate_hotspot_artifacts(
             || hotspots.sample_period.is_none()
             || hotspots.symbolization_mode.is_none()
         {
-            diagnostics.push(
-                "native-perf hotspot evidence is missing collector comparability metadata"
-                    .to_owned(),
-            );
+            diagnostics.push(format!(
+                "{collector_id} hotspot evidence is missing collector comparability metadata"
+            ));
         }
         let toolchain_fields_present = [
             hotspots.target_toolchain_kind.is_some(),
@@ -269,24 +281,78 @@ fn validate_hotspot_artifacts(
         if toolchain_fields_present.iter().any(|present| *present)
             && !toolchain_fields_present.iter().all(|present| *present)
         {
-            diagnostics.push(
-                "native-perf target toolchain identity is only partially recorded".to_owned(),
-            );
+            diagnostics.push(format!(
+                "{collector_id} target toolchain identity is only partially recorded"
+            ));
         }
         if hotspots.sample_period == Some(0) {
-            diagnostics.push("native-perf sample period must be positive".to_owned());
+            diagnostics.push(format!("{collector_id} sample period must be positive"));
         }
-    } else {
-        if raw_report_present {
-            diagnostics.push(
-                "non-native scenario unexpectedly contains native-perf raw evidence".to_owned(),
-            );
+    } else if hotspots.status == "collected" || hotspots.collector.is_some() {
+        diagnostics.push(
+            "scenario without a hotspot collector unexpectedly claims collected hotspot evidence"
+                .to_owned(),
+        );
+    }
+}
+
+/// Hotspot collectors with the raw and summary artifacts their bundles must carry.
+const HOTSPOT_COLLECTORS: [(Collector, &str, &[&str]); 3] = [
+    (
+        Collector::NativePerf,
+        NATIVE_PERF_COLLECTOR_ID,
+        &[RAW_REPORT_ARTIFACT],
+    ),
+    (
+        Collector::JavascriptProfile,
+        javascript_profile::COLLECTOR_ID,
+        &[
+            javascript_profile::RAW_CPU_ARTIFACT,
+            javascript_profile::RAW_HEAP_ARTIFACT,
+            javascript_profile::RUNTIME_ARTIFACT,
+        ],
+    ),
+    (
+        Collector::DotnetEventpipe,
+        dotnet_eventpipe::COLLECTOR_ID,
+        &[
+            dotnet_eventpipe::RAW_COUNTERS_ARTIFACT,
+            dotnet_eventpipe::RAW_TRACE_ARTIFACT,
+            dotnet_eventpipe::RAW_SPEEDSCOPE_ARTIFACT,
+            dotnet_eventpipe::RUNTIME_ARTIFACT,
+        ],
+    ),
+];
+
+/// Runtime summaries must parse as their versioned documents.
+fn validate_runtime_summaries(
+    bundle: &Path,
+    manifest: &BundleManifest,
+    diagnostics: &mut Vec<String>,
+) {
+    let present = |path: &str| manifest.files.iter().any(|artifact| artifact.path == path);
+    if present(javascript_profile::RUNTIME_ARTIFACT) {
+        match read_json::<javascript_profile::JavascriptRuntimeDocument>(
+            &bundle.join(javascript_profile::RUNTIME_ARTIFACT),
+        ) {
+            Ok(document) if document.schema_version == javascript_profile::RUNTIME_SCHEMA_V1 => {}
+            Ok(document) => diagnostics.push(format!(
+                "unsupported JavaScript runtime schema: {}",
+                document.schema_version
+            )),
+            Err(error) => diagnostics.push(format!("invalid JavaScript runtime summary: {error}")),
         }
-        if hotspots.status == "collected" || hotspots.collector.is_some() {
-            diagnostics.push(
-                "non-native scenario unexpectedly claims collected native hotspot evidence"
-                    .to_owned(),
-            );
+    }
+    if present(dotnet_eventpipe::RUNTIME_ARTIFACT) {
+        match read_json::<dotnet_eventpipe::DotnetRuntimeDocument>(
+            &bundle.join(dotnet_eventpipe::RUNTIME_ARTIFACT),
+        ) {
+            Ok(document) if document.schema_version == dotnet_eventpipe::RUNTIME_SCHEMA_V1 => {}
+            Ok(document) => diagnostics.push(format!(
+                "unsupported .NET runtime schema: {}",
+                document.schema_version
+            )),
+            Err(error) => diagnostics.push(format!("invalid .NET runtime summary: {error}")),
         }
     }
 }

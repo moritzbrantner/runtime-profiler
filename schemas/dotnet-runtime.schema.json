@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://runtime-profiler.local/schemas/dotnet-runtime.schema.json",
+  "title": "runtime-profiler .NET runtime summary v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dotnet_trace_version",
+    "dotnet_counters_version",
+    "trace",
+    "counters"
+  ],
+  "properties": {
+    "schema_version": { "const": "runtime-profiler/dotnet-runtime/v1" },
+    "dotnet_trace_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "dotnet_counters_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["thread_count", "frame_count", "sampled_thread_time_us", "evidence_ref"],
+      "properties": {
+        "thread_count": { "type": "integer", "minimum": 0 },
+        "frame_count": { "type": "integer", "minimum": 0 },
+        "sampled_thread_time_us": { "type": "integer", "minimum": 0 },
+        "evidence_ref": { "const": "dotnet-trace.speedscope.json" }
+      }
+    },
+    "counters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "refresh_interval_seconds",
+        "observation_count",
+        "series",
+        "truncated",
+        "evidence_ref"
+      ],
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "refresh_interval_seconds": { "type": "integer", "minimum": 1 },
+        "observation_count": { "type": "integer", "minimum": 0 },
+        "series": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider", "name", "tags", "counter_type", "statistics"],
+            "properties": {
+              "provider": { "type": "string" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 512 },
+              "tags": { "type": "string", "maxLength": 512 },
+              "counter_type": { "type": "string" },
+              "statistics": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sample_count", "minimum", "maximum", "mean", "median", "p95"],
+                "properties": {
+                  "sample_count": { "type": "integer", "minimum": 1 },
+                  "minimum": { "type": "number" },
+                  "maximum": { "type": "number" },
+                  "mean": { "type": "number" },
+                  "median": { "type": "number" },
+                  "p95": { "type": "number" }
+                }
+              }
+            }
+          }
+        },
+        "truncated": { "type": "boolean" },
+        "evidence_ref": { "const": "dotnet-counters.json" }
+      }
+    }
+  }
+}
