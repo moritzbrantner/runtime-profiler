@@ -43,6 +43,16 @@ The target-toolchain fingerprint is a SHA-256 digest over a versioned normalized
 
 The raw report is evidence, not prompt text. Source locations are made repository-relative when safely resolvable; external absolute paths are not used as stable hotspot identities. Call paths deliberately contain symbols only. Their association with a flat hotspot is therefore symbol-level; the flat hotspot remains authoritative for source-file, line, and DSO identity.
 
+## Large command reports
+
+Each command report retains a prefix of complete rows up to 8 MiB or 100,000 lines, whichever comes first. The collector reads through the rest of the stream and checks the exit status. Oversized individual lines, invalid UTF-8, unreadable sample counts and failed report commands still fail capture.
+
+For flat reports, `total_samples` and `total_weight` include rows beyond the prefix. Individual hotspot counts and rankings describe the retained rows only. A symbol can recur in omitted rows, so its reported weight can be a lower bound. For folded reports, the first 1,024 distinct paths in the retained rows are eligible for aggregation. Later occurrences of those paths still count within the prefix. When folded input is incomplete, every hotspot sets `call_paths_truncated`, including symbols with no retained paths.
+
+The collector marks incomplete input with `truncated: true`, a reason, a `/partial-v1` symbolization suffix and a comment for each affected report in the TSV. The normal presentation limits of 256 hotspots and eight paths per hotspot alone do not trigger this mode. Strict comparison rejects different modes and returns `insufficient-evidence` for two otherwise compatible partial captures. Process timing remains available independently.
+
+To exercise another report shape without recording permissions, extend the command fixture in `tests/native_perf_reports.rs`. Run `cargo test --locked --test native_perf_reports` to check the capture, bundle integrity, totals and comparison result together.
+
 ## Comparability
 
 Use the dedicated comparability report before interpreting baseline/candidate hotspot distributions:
