@@ -18,6 +18,9 @@ use crate::scenario::LoadedScenario;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod live;
+mod report;
+
+pub(crate) const PARTIAL_SYMBOLIZATION: &str = "perf-report-srcline+folded-dwarf4096/partial-v1";
 
 pub const COLLECTOR_ID: &str = "native-perf";
 pub const METRIC_ID: &str = "native-perf.period";
@@ -159,64 +162,57 @@ pub fn capture_native_perf(loaded: &LoadedScenario) -> Result<NativePerfCapture>
         sample.timed_out
     );
 
-    let report = Command::new("perf")
-        .args(["report", "--stdio", "--quiet"])
-        .arg("--input")
-        .arg(&perf_data)
-        .args([
-            "--percent-limit=0",
-            "--sort=srcline,symbol,dso",
-            "--fields=sample,period,srcline,symbol,dso",
-            "--field-separator=\t",
-            "--call-graph=none",
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .context("failed to run perf report")?;
-    ensure!(
-        report.status.success(),
-        "perf report failed with status {}",
-        report.status
-    );
-    ensure!(
-        report.stdout.len() <= MAX_REPORT_BYTES,
-        "perf report exceeds the {} byte safety limit",
-        MAX_REPORT_BYTES
-    );
-    let flat_report =
-        String::from_utf8(report.stdout).context("perf report output is not UTF-8")?;
-
-    let call_graph_report = Command::new("perf")
-        .args(["report", "--stdio", "--quiet", "--no-children"])
-        .arg("--input")
-        .arg(&perf_data)
-        .args(["--percent-limit=0", "--sort=symbol", "--max-stack=32"])
-        .arg(format!("--call-graph={CALL_GRAPH_REPORT_MODE}"))
-        .stdin(Stdio::null())
-        .output()
-        .context("failed to run perf folded call-path report")?;
-    ensure!(
-        call_graph_report.status.success(),
-        "perf folded call-path report failed with status {}",
-        call_graph_report.status
-    );
-    ensure!(
-        call_graph_report.stdout.len() <= MAX_REPORT_BYTES,
-        "perf folded call-path report exceeds the {} byte safety limit",
-        MAX_REPORT_BYTES
-    );
-    let call_graph_report = String::from_utf8(call_graph_report.stdout)
-        .context("perf folded call-path report output is not UTF-8")?;
+    let flat = report::run(
+        Command::new("perf")
+            .args(["report", "--stdio", "--quiet", "--input"])
+            .arg(&perf_data)
+            .args([
+                "--percent-limit=0",
+                "--sort=srcline,symbol,dso",
+                "--fields=sample,period,srcline,symbol,dso",
+                "--field-separator=\t",
+                "--call-graph=none",
+            ]),
+        report::Kind::Flat,
+    )?;
+    let folded = report::run(
+        Command::new("perf")
+            .args(["report", "--stdio", "--quiet", "--no-children", "--input"])
+            .arg(&perf_data)
+            .args(["--percent-limit=0", "--sort=symbol", "--max-stack=32"])
+            .arg(format!("--call-graph={CALL_GRAPH_REPORT_MODE}")),
+        report::Kind::Folded,
+    )?;
 
     let mut hotspots = parse_perf_report(
-        &flat_report,
+        &flat.text,
         loaded,
         tool_version,
         target_toolchain_fingerprint,
     )?;
-    let call_paths = parse_folded_call_paths(&call_graph_report)?;
+    let (call_paths, path_limit) = bounded_call_paths(&folded.text)?;
     attach_call_paths(&mut hotspots, &call_paths);
-    let raw_report = combine_raw_reports(&flat_report, &call_graph_report);
+    let mut raw_report = combine_raw_reports(&flat.text, &folded.text);
+    if flat.truncated || folded.truncated || path_limit {
+        hotspots.truncated = true;
+        hotspots.symbolization_mode = Some(PARTIAL_SYMBOLIZATION.to_owned());
+        hotspots.reason = "partial perf evidence".to_owned();
+        if flat.truncated {
+            hotspots.total_samples = hotspots.total_samples.saturating_add(flat.omitted_samples);
+            hotspots.total_weight = hotspots.total_weight.saturating_add(flat.omitted_weight);
+            hotspots
+                .reason
+                .push_str("; flat rows truncated, totals include omitted rows");
+            raw_report.push_str("# runtime-profiler flat report truncated\n");
+        }
+        if folded.truncated || path_limit {
+            for hotspot in &mut hotspots.hotspots {
+                hotspot.call_paths_truncated = true;
+            }
+            hotspots.reason.push_str("; folded paths truncated");
+            raw_report.push_str("# runtime-profiler folded report truncated\n");
+        }
+    }
 
     Ok(NativePerfCapture {
         hotspots,
@@ -379,6 +375,23 @@ fn parse_perf_report(
     )
 }
 
+fn flat_fields(line: &str) -> Result<Vec<&str>> {
+    // The leading columns are the fields requested via `--fields`. perf 7
+    // appends its own `IPC [IPC Coverage]` column even with explicit
+    // `--fields`, so columns after the requested ones are ignored.
+    let fields: Vec<&str> = line
+        .splitn(REQUESTED_REPORT_FIELDS + 1, '\t')
+        .take(REQUESTED_REPORT_FIELDS)
+        .collect();
+    ensure!(
+        fields.len() == REQUESTED_REPORT_FIELDS,
+        "malformed perf report row: expected {} tab-separated fields, found {}",
+        REQUESTED_REPORT_FIELDS,
+        fields.len()
+    );
+    Ok(fields)
+}
+
 fn parse_perf_rows(
     report: &str,
     command_target: Option<(Option<PathBuf>, &str)>,
@@ -409,19 +422,7 @@ fn parse_perf_rows(
             continue;
         }
 
-        // The leading columns are the fields requested via `--fields`. perf 7
-        // appends its own `IPC [IPC Coverage]` column even with explicit
-        // `--fields`, so columns after the requested ones are ignored.
-        let fields: Vec<&str> = line
-            .splitn(REQUESTED_REPORT_FIELDS + 1, '\t')
-            .take(REQUESTED_REPORT_FIELDS)
-            .collect();
-        ensure!(
-            fields.len() == REQUESTED_REPORT_FIELDS,
-            "malformed perf report row: expected {} tab-separated fields, found {}",
-            REQUESTED_REPORT_FIELDS,
-            fields.len()
-        );
+        let fields = flat_fields(line)?;
         let samples = parse_u64_field(fields[0], "sample")?;
         let weight = parse_u64_field(fields[1], "period")?;
         let symbol = bounded_field(fields[3], "symbol")?;
@@ -553,7 +554,18 @@ fn redact_live_symbol(symbol: String) -> String {
     }
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn parse_folded_call_paths(report: &str) -> Result<BTreeMap<String, ParsedCallPaths>> {
+    let (paths, truncated) = bounded_call_paths(report)?;
+    ensure!(
+        !truncated,
+        "perf folded call-path report exceeds the {MAX_CALL_PATHS_TOTAL} unique path safety limit"
+    );
+    Ok(paths)
+}
+
+fn bounded_call_paths(report: &str) -> Result<(BTreeMap<String, ParsedCallPaths>, bool)> {
+    let mut path_limit = false;
     ensure!(
         report.len() <= MAX_REPORT_BYTES,
         "perf folded call-path report exceeds the {} byte safety limit",
@@ -603,14 +615,17 @@ fn parse_folded_call_paths(report: &str) -> Result<BTreeMap<String, ParsedCallPa
             .last()
             .context("perf folded call path has no leaf frame")?
             .clone();
+        if unique_paths == MAX_CALL_PATHS_TOTAL
+            && !aggregated
+                .get(&leaf)
+                .is_some_and(|paths| paths.contains_key(&frames))
+        {
+            path_limit = true;
+            continue;
+        }
         let leaf_paths = aggregated.entry(leaf).or_default();
         if !leaf_paths.contains_key(&frames) {
             unique_paths += 1;
-            ensure!(
-                unique_paths <= MAX_CALL_PATHS_TOTAL,
-                "perf folded call-path report exceeds the {} unique path safety limit",
-                MAX_CALL_PATHS_TOTAL
-            );
         }
         let count = leaf_paths.entry(frames).or_default();
         *count = count.saturating_add(samples);
@@ -646,7 +661,7 @@ fn parse_folded_call_paths(report: &str) -> Result<BTreeMap<String, ParsedCallPa
             .collect();
         result.insert(leaf, ParsedCallPaths { paths, truncated });
     }
-    Ok(result)
+    Ok((result, path_limit))
 }
 
 fn parse_folded_call_path_line(line: &str) -> Result<(u64, &str)> {
@@ -1037,6 +1052,21 @@ mod tests {
             vec!["main", "dispatch", "work"]
         );
         assert_eq!(work.call_paths[1].samples, 1);
+    }
+
+    #[test]
+    fn path_limit_retains_existing_paths_and_bounds_new_leaves() {
+        let mut report = (0..MAX_CALL_PATHS_TOTAL)
+            .map(|index| format!("1 main;work{index}\n"))
+            .collect::<String>();
+        assert!(!bounded_call_paths(&report).unwrap().1);
+        report.push_str("1 main;extra\n2 main;work0\n");
+        let (paths, truncated) = bounded_call_paths(&report).unwrap();
+        assert!(truncated);
+        assert_eq!(paths.len(), MAX_CALL_PATHS_TOTAL);
+        assert!(!paths.contains_key("extra"));
+        assert_eq!(paths["work0"].paths[0].samples, 3);
+        assert!(parse_folded_call_paths(&report).is_err());
     }
 
     #[test]
