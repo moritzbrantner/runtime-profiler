@@ -68,7 +68,7 @@ warmup prevents measurement. No load-test performance threshold is applied.
 Warmup and health requests are excluded from `metrics.json` and
 `http-workload.json`. Latency statistics describe curl's per-transfer total time.
 Success and error rates use all measured transfers. Throughput is completed
-requests divided by collector batch wall time, including curl startup and polling;
+requests divided by collector batch wall time, including curl startup;
 it is not a service capacity claim. `http-workload.json` retains bounded numeric
 samples and batch wall times without URLs, request headers, request bodies, response bodies, or
 application logs. Normalized metrics are reconstructed and checked against this
