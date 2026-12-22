@@ -363,13 +363,7 @@ fn resolve_browser_working_directory(
     configured: Option<&Path>,
 ) -> PathBuf {
     configured.map_or_else(
-        || {
-            loaded
-                .source_path
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .to_path_buf()
-        },
+        || loaded.directory().to_path_buf(),
         |path| resolve_path_from_scenario(loaded, path),
     )
 }
@@ -378,11 +372,7 @@ fn resolve_path_from_scenario(loaded: &LoadedScenario, path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
     } else {
-        loaded
-            .source_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(path)
+        loaded.directory().join(path)
     }
 }
 

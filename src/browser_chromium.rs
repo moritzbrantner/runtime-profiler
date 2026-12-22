@@ -289,10 +289,7 @@ fn is_prefixed_sha256(value: &str) -> bool {
 }
 
 fn resolve_working_directory(loaded: &LoadedScenario, configured: Option<&Path>) -> PathBuf {
-    let scenario_directory = loaded
-        .source_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."));
+    let scenario_directory = loaded.directory();
     match configured {
         Some(path) if path.is_absolute() => path.to_path_buf(),
         Some(path) => scenario_directory.join(path),

@@ -94,6 +94,22 @@ fn assert_stopped(root: &Path) {
 }
 
 #[test]
+fn bare_scenario_file_name_runs_the_fixture_in_the_current_directory() {
+    let root = tempfile::tempdir().expect("root");
+    let mut scenario = scenario(root.path(), "/ok", 200);
+    scenario["target"]["fixture"]
+        .as_object_mut()
+        .expect("fixture")
+        .remove("working_directory");
+    let output = capture(root.path(), &scenario);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn captures_bounded_http_metrics_without_private_payloads_and_stops_fixture() {
     let root = tempfile::tempdir().expect("temporary fixture");
     let mut scenario = scenario(root.path(), "/", 200);

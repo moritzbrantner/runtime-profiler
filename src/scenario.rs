@@ -22,6 +22,15 @@ pub struct LoadedScenario {
 }
 
 impl LoadedScenario {
+    /// Directory holding the scenario file. `Path::parent` is empty for a bare
+    /// file name, which is not a usable working directory.
+    pub(crate) fn directory(&self) -> &Path {
+        self.source_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+    }
+
     #[must_use]
     pub fn plan(&self) -> CapturePlan {
         CapturePlan {
