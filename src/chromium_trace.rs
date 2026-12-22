@@ -212,9 +212,24 @@ fn find_renderer_main_thread(events: &[Value]) -> Result<ChromiumMainThread> {
         ));
     }
 
+    // A navigation can swap renderer processes: a cross-origin-isolated page
+    // leaves the initial about:blank renderer behind. The journey ran in the
+    // busiest one, and process ids only break ties.
+    let busy_us = if candidates.len() > 1 {
+        busy_us_by_thread(events)
+    } else {
+        BTreeMap::new()
+    };
+    let busy = |candidate: &(u8, i64, i64, String)| {
+        busy_us
+            .get(&(candidate.1, candidate.2))
+            .copied()
+            .unwrap_or(0)
+    };
     candidates.sort_by(|left, right| {
         left.0
             .cmp(&right.0)
+            .then_with(|| busy(right).cmp(&busy(left)))
             .then_with(|| left.1.cmp(&right.1))
             .then_with(|| left.2.cmp(&right.2))
     });
@@ -228,6 +243,41 @@ fn find_renderer_main_thread(events: &[Value]) -> Result<ChromiumMainThread> {
         thread_id,
         name,
     })
+}
+
+/// Time each thread spent inside complete events, counting nested time once.
+/// Malformed events are left for the selected thread's own parser to reject.
+fn busy_us_by_thread(events: &[Value]) -> BTreeMap<(i64, i64), u64> {
+    let mut intervals: BTreeMap<(i64, i64), Vec<(u64, u64)>> = BTreeMap::new();
+    for event in events {
+        if event.get("ph").and_then(Value::as_str) != Some("X") {
+            continue;
+        }
+        if let (Ok(Some(pid)), Ok(Some(tid)), Ok(Some(start)), Ok(Some(duration))) = (
+            integer_field_optional(event, "pid"),
+            integer_field_optional(event, "tid"),
+            nonnegative_us_field_optional(event, "ts"),
+            nonnegative_us_field_optional(event, "dur"),
+        ) {
+            intervals
+                .entry((pid, tid))
+                .or_default()
+                .push((start, start.saturating_add(duration)));
+        }
+    }
+    intervals
+        .into_iter()
+        .map(|(thread, mut spans)| {
+            spans.sort_unstable();
+            let mut covered_until = 0;
+            let mut busy = 0_u64;
+            for (start, end) in spans {
+                busy = busy.saturating_add(end.saturating_sub(start.max(covered_until)));
+                covered_until = covered_until.max(end);
+            }
+            (thread, busy)
+        })
+        .collect()
 }
 
 fn renderer_main_thread_rank(name: &str) -> Option<u8> {
@@ -792,6 +842,24 @@ mod tests {
                 .iter()
                 .any(|task| task.name == "WorkerTask")
         );
+    }
+
+    #[test]
+    fn a_renderer_left_behind_by_navigation_is_not_summarized() {
+        // Shape of a real capture of a cross-origin-isolated page: about:blank
+        // keeps the lower process id, the page runs in a new renderer.
+        let trace = json!([
+            {"ph":"M","name":"thread_name","pid":100,"tid":100,"args":{"name":"CrRendererMain"}},
+            {"ph":"M","name":"thread_name","pid":124,"tid":124,"args":{"name":"CrRendererMain"}},
+            // Nested events must not make the idle renderer look busier.
+            {"ph":"X","name":"Outer","cat":"devtools.timeline","pid":100,"tid":100,"ts":0,"dur":90000},
+            {"ph":"X","name":"Inner","cat":"devtools.timeline","pid":100,"tid":100,"ts":0,"dur":90000},
+            {"ph":"X","name":"TimerFire","cat":"devtools.timeline","pid":124,"tid":124,"ts":200000,"dur":120000}
+        ]);
+        let summary =
+            analyze_chromium_trace_bytes(&serde_json::to_vec(&trace).unwrap()).expect("summary");
+        assert_eq!(summary.main_thread.process_id, 124);
+        assert_eq!(summary.longest_task_us, Some(120_000));
     }
 
     #[test]

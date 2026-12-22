@@ -6,7 +6,7 @@
 cargo run -- analyze-chromium-trace --trace trace.json --json
 ```
 
-The parser accepts Chromium's object form (`{"traceEvents": [...]}`) and a raw event array. It requires explicit renderer-main-thread metadata (`CrRendererMain`, `RendererMain`, or an equivalent renderer/main name) rather than guessing which thread is authoritative.
+The parser accepts Chromium's object form (`{"traceEvents": [...]}`) and a raw event array. It requires explicit renderer-main-thread metadata (`CrRendererMain`, `RendererMain`, or an equivalent renderer/main name) rather than guessing which thread is authoritative. When a navigation left several renderers in the trace, for example `about:blank` followed by a cross-origin-isolated page, the one whose main thread was busiest is summarized; the others are not merged into it.
 
 ## Evidence
 
