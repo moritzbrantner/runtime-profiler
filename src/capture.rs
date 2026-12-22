@@ -170,6 +170,55 @@ pub(crate) fn execute_prepared_command(
     )
 }
 
+/// How often the target's resident memory, timeout and interruption are checked.
+const PROCESS_SAMPLING_INTERVAL: Duration = Duration::from_millis(5);
+
+/// Timestamps the target's exit when it happens. Polling for it would round
+/// every measured wall time up to the next sampling interval.
+struct ExitWatch {
+    #[cfg(unix)]
+    exited: std::sync::mpsc::Receiver<Instant>,
+}
+
+impl ExitWatch {
+    #[cfg(unix)]
+    fn start(child: &Child) -> Self {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let (sender, exited) = std::sync::mpsc::channel();
+        if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+            // NOWAIT leaves the child for its owner to reap. Without a watcher
+            // the caller falls back to polling.
+            let _ = thread::Builder::new().spawn(move || {
+                let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+                if rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), options)).is_ok() {
+                    let _ = sender.send(Instant::now());
+                }
+            });
+        }
+        Self { exited }
+    }
+
+    #[cfg(not(unix))]
+    fn start(_: &Child) -> Self {
+        Self {}
+    }
+
+    /// Waits up to `interval`, returning early with the exit time.
+    fn wait(&self, interval: Duration) -> Option<Instant> {
+        #[cfg(unix)]
+        {
+            use std::sync::mpsc::RecvTimeoutError;
+            match self.exited.recv_timeout(interval) {
+                Ok(exited_at) => return Some(exited_at),
+                Err(RecvTimeoutError::Timeout) => return None,
+                Err(RecvTimeoutError::Disconnected) => {}
+            }
+        }
+        thread::sleep(interval);
+        None
+    }
+}
+
 pub(crate) fn execute_isolated_command(
     mut command: Command,
     iteration: u32,
@@ -184,8 +233,10 @@ pub(crate) fn execute_isolated_command(
     let mut child = command
         .spawn()
         .with_context(|| format!("failed to start target program: {program_label}"))?;
+    let exit = ExitWatch::start(&child);
     let mut max_observed_rss_kib = read_resident_memory_kib(child.id());
     let mut timed_out = false;
+    let mut exited_at = None;
 
     let status = loop {
         if interruptible && interruption_received() {
@@ -210,10 +261,14 @@ pub(crate) fn execute_isolated_command(
                 .context("failed to reap timed-out target process")?;
         }
 
-        thread::sleep(Duration::from_millis(5));
+        exited_at = exit.wait(PROCESS_SAMPLING_INTERVAL);
     };
 
-    let duration_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let duration_ms = exited_at
+        .unwrap_or_else(Instant::now)
+        .saturating_duration_since(start)
+        .as_secs_f64()
+        * 1_000.0;
     Ok(sample_from_status(
         iteration,
         duration_ms,
@@ -410,6 +465,30 @@ mod tests {
         assert_eq!(result.mean, 2.5);
         assert_eq!(result.median, 2.5);
         assert_eq!(result.p95, 4.0);
+    }
+
+    // The former 5 ms polling sleep was a floor: no process that outlived its
+    // first poll could be measured below it. The lower quartile leaves room for
+    // runs that a loaded machine really does delay.
+    #[cfg(unix)]
+    #[test]
+    fn wall_time_is_not_rounded_up_to_the_sampling_interval() {
+        let mut durations: Vec<f64> = (0..40)
+            .map(|iteration| {
+                let sample = execute_isolated_command(
+                    Command::new("true"),
+                    iteration,
+                    "true",
+                    Duration::from_secs(10),
+                    true,
+                )
+                .expect("sample");
+                assert!(sample.succeeded);
+                sample.duration_ms
+            })
+            .collect();
+        durations.sort_by(f64::total_cmp);
+        assert!(durations[10] < 5.0, "durations: {durations:?}");
     }
 
     #[test]
