@@ -447,6 +447,13 @@ fn time_scale_to_us(unit: &str) -> Result<f64> {
 /// TraceEvent stacks start with process/thread pseudo frames; the process
 /// frame can include the command line, so none of them enter evidence.
 fn is_pseudo_frame(name: &str) -> bool {
+    // Managed frames are `module!method`; modules may be named `Process...` too.
+    let managed = name
+        .split_once('!')
+        .is_some_and(|(module, _)| !module.contains([' ', '(']));
+    if managed {
+        return false;
+    }
     name.starts_with("Process")
         || name.starts_with("Thread (")
         || name == "Threads"
@@ -532,10 +539,14 @@ fn normalize_speedscope(
                         "speedscope event references an unknown frame"
                     );
                     if let (Some(last), false) = (last_at, stack.is_empty()) {
+                        // Frames that open or close at one instant pass through
+                        // partial stacks no sample ever saw.
                         let elapsed = (event.at - last).max(0.0) * scale;
-                        let entry = stacks.entry(stack.clone()).or_default();
-                        entry.0 += elapsed;
-                        entry.1 += 1;
+                        if elapsed > 0.0 {
+                            let entry = stacks.entry(stack.clone()).or_default();
+                            entry.0 += elapsed;
+                            entry.1 += 1;
+                        }
                     }
                     last_at = Some(event.at);
                     match event.kind.as_str() {
@@ -816,7 +827,37 @@ mod tests {
             .expect("unmanaged");
         assert_eq!(unmanaged.confidence, "runtime-or-library");
         assert_eq!(unmanaged.weight, 3_000);
+        // Main ran for 1 ms before Work and 2 ms after Sleep. Stacks that only
+        // existed while frames opened or closed at one instant are not samples.
+        let main = document
+            .hotspots
+            .iter()
+            .find(|hotspot| hotspot.symbol.starts_with("Program.Main"))
+            .expect("main");
+        assert_eq!((main.weight, main.samples), (3_000, 2));
+        assert_eq!(document.hotspots.len(), 3);
+        assert_eq!(document.total_samples, 4);
         assert!(document.target_toolchain_fingerprint.is_none());
+    }
+
+    #[test]
+    fn managed_modules_named_like_pseudo_frames_keep_their_time() {
+        for name in [
+            "ProcessingLib!Worker.Run()",
+            "Process.Core!Worker.Run()",
+            "app!Process.Run()",
+        ] {
+            assert!(!is_pseudo_frame(name), "{name}");
+        }
+        for name in [
+            "Process64 Process(42) (42) Args:  --greeting hi!",
+            "Process(42)",
+            "Threads",
+            "Thread (7)",
+            "(Non-Activities)",
+        ] {
+            assert!(is_pseudo_frame(name), "{name}");
+        }
     }
 
     #[test]
