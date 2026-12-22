@@ -856,10 +856,7 @@ fn safe_relative_path(path: &Path) -> Option<String> {
 }
 
 pub(crate) fn source_root(loaded: &LoadedScenario) -> Option<PathBuf> {
-    let scenario_directory = loaded
-        .source_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."));
+    let scenario_directory = loaded.directory();
     match &loaded.scenario.target {
         Target::Command {
             working_directory: Some(directory),
