@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@moritzbrantner/github-pages-template": "git+https://github.com/moritzbrantner/github-pages-template.git#188f78bf168fedcde1f3e649d766647de1584362",
-    "oxlint": "1.98.0",
+    "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2"
   },
