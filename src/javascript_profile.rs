@@ -15,6 +15,7 @@ use crate::capture::execute_prepared_command;
 use crate::contract::{
     CollectorPlan, Detection, HotspotsDocument, MetricSummary, PreferredDirection, Target,
 };
+use crate::json::Value;
 use crate::native_perf::{normalize_source_path, source_root};
 use crate::runtime_adapter::{
     FrameKey, HotspotBuilder, HotspotIdentity, bounded_label, read_bounded, runtime_fingerprint,
@@ -148,7 +149,7 @@ struct HeapDocument {
     strings: Vec<String>,
     head: Option<SamplingNode>,
     #[serde(default)]
-    samples: serde_json::Value,
+    samples: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,7 +160,7 @@ struct SnapshotHeader {
 #[derive(Debug, Deserialize)]
 struct SnapshotMeta {
     node_fields: Vec<String>,
-    node_types: Vec<serde_json::Value>,
+    node_types: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -608,7 +609,7 @@ fn summarize_heap_snapshot(
         .meta
         .node_types
         .first()
-        .and_then(serde_json::Value::as_array)
+        .and_then(Value::as_array)
         .context("heap snapshot does not declare node type names")?
         .iter()
         .map(|value| value.as_str().unwrap_or("unknown").to_owned())

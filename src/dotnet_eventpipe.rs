@@ -18,6 +18,7 @@ use crate::contract::{
     CollectorPlan, Detection, HotspotsDocument, MetricSummary, PreferredDirection, Statistics,
     Target,
 };
+use crate::json::Value;
 use crate::runtime_adapter::{
     FrameKey, HotspotBuilder, HotspotIdentity, bounded_label, read_bounded, runtime_fingerprint,
     tool_version,
@@ -157,7 +158,7 @@ struct CounterEvent {
     tags: String,
     #[serde(default)]
     counter_type: String,
-    value: serde_json::Value,
+    value: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,21 +178,25 @@ struct SpeedscopeFrame {
     name: String,
 }
 
+/// Both profile types in one: a tagged enum would lose the text of its decimal numbers.
 #[derive(Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-enum SpeedscopeProfile {
-    Evented {
-        unit: String,
-        #[serde(default)]
-        events: Vec<SpeedscopeEvent>,
-    },
-    Sampled {
-        unit: String,
-        #[serde(default)]
-        samples: Vec<Vec<usize>>,
-        #[serde(default)]
-        weights: Vec<f64>,
-    },
+struct SpeedscopeProfile {
+    #[serde(rename = "type")]
+    kind: SpeedscopeProfileKind,
+    unit: String,
+    #[serde(default)]
+    events: Vec<SpeedscopeEvent>,
+    #[serde(default)]
+    samples: Vec<Vec<usize>>,
+    #[serde(default, deserialize_with = "crate::json::exact_f64s")]
+    weights: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SpeedscopeProfileKind {
+    Evented,
+    Sampled,
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,6 +204,7 @@ struct SpeedscopeEvent {
     #[serde(rename = "type")]
     kind: String,
     frame: usize,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     at: f64,
 }
 
@@ -523,9 +529,15 @@ fn normalize_speedscope(
     let mut stacks: BTreeMap<Vec<usize>, (f64, u64)> = BTreeMap::new();
     let mut event_count = 0_usize;
     for profile in &document.profiles {
-        match profile {
-            SpeedscopeProfile::Evented { unit, events } => {
-                let scale = time_scale_to_us(unit)?;
+        let SpeedscopeProfile {
+            events,
+            samples,
+            weights,
+            ..
+        } = profile;
+        let scale = time_scale_to_us(&profile.unit)?;
+        match profile.kind {
+            SpeedscopeProfileKind::Evented => {
                 event_count += events.len();
                 ensure!(
                     event_count <= MAX_TRACE_EVENTS,
@@ -561,12 +573,7 @@ fn normalize_speedscope(
                     }
                 }
             }
-            SpeedscopeProfile::Sampled {
-                unit,
-                samples,
-                weights,
-            } => {
-                let scale = time_scale_to_us(unit)?;
+            SpeedscopeProfileKind::Sampled => {
                 ensure!(
                     samples.len() == weights.len(),
                     "speedscope samples and weights differ in length"
@@ -722,10 +729,10 @@ fn normalize_counters(bytes: &[u8]) -> Result<CountersSummary> {
     })
 }
 
-fn numeric(value: &serde_json::Value) -> Option<f64> {
+fn numeric(value: &Value) -> Option<f64> {
     let number = match value {
-        serde_json::Value::Number(number) => number.as_f64()?,
-        serde_json::Value::String(text) => text.trim().parse().ok()?,
+        Value::Number(number) => number.as_f64()?,
+        Value::String(text) => text.trim().parse().ok()?,
         _ => return None,
     };
     number.is_finite().then_some(number)
@@ -875,6 +882,21 @@ mod tests {
         assert_eq!(document.hotspots[0].weight, 20);
         assert_eq!(document.hotspots[0].samples, 2);
         assert_eq!(document.target_toolchain_kind.as_deref(), Some("dotnet"));
+    }
+
+    #[test]
+    fn speedscope_times_may_be_fractional() {
+        let evented = EVENTED.replace("\"at\": 5}", "\"at\": 5.25}");
+        let (document, _) =
+            normalize_speedscope(evented.as_bytes(), Some("app"), "v".to_owned(), None)
+                .expect("evented");
+        assert_eq!(document.hotspots[0].weight, 4_250);
+        let sampled = r#"{"shared":{"frames":[{"name":"app!A"}]},
+          "profiles":[{"type":"sampled","unit":"milliseconds","samples":[[0]],"weights":[0.0125]}]}"#;
+        let (document, _) =
+            normalize_speedscope(sampled.as_bytes(), Some("app"), "v".to_owned(), None)
+                .expect("sampled");
+        assert_eq!(document.hotspots[0].weight, 13);
     }
 
     #[test]

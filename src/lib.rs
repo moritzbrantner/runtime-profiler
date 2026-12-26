@@ -12,6 +12,7 @@ pub mod dotnet_eventpipe;
 pub mod evidence;
 pub mod hotspot_compare;
 pub mod javascript_profile;
+pub mod json;
 pub mod live_capture;
 pub mod native_perf;
 mod runtime_adapter;
