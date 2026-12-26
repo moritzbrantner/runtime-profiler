@@ -4,9 +4,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::digest::sha256_bytes;
+use crate::json::Value;
 
 pub const CHROMIUM_TRACE_SUMMARY_SCHEMA_V1: &str = "runtime-profiler/chromium-trace-summary/v1";
 pub const LONG_TASK_THRESHOLD_US: u64 = 50_000;
@@ -399,9 +399,10 @@ fn parse_main_thread_boundary_pairs(
 }
 
 fn boundary_async_identity(event: &Value) -> Result<(String, String, String)> {
-    let (kind, id) = if let Some(id) = event.pointer("/id2/local") {
+    let id2 = |key| event.get("id2").and_then(|id2| id2.get(key));
+    let (kind, id) = if let Some(id) = id2("local") {
         ("local", id)
-    } else if let Some(id) = event.pointer("/id2/global") {
+    } else if let Some(id) = id2("global") {
         ("global", id)
     } else if let Some(id) = event.get("id") {
         ("legacy", id)

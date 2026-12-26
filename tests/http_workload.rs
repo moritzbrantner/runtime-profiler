@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use runtime_profiler::http_workload::HttpEvidence;
 use serde_json::{Value, json};
 
 const FIXTURE: &str = r#"
@@ -389,7 +390,7 @@ fn interruption_reaps_fixture_and_runs_teardown() {
     assert!(!root.path().join("bundle").exists());
 }
 
-fn rewrite_http_artifact(bundle: &Path, evidence: &Value) {
+fn rewrite_http_artifact(bundle: &Path, evidence: &HttpEvidence) {
     let path = bundle.join("http-workload.json");
     fs::write(
         &path,
@@ -485,12 +486,13 @@ fn dynamic_ports_compare_but_collector_changes_and_forged_metrics_do_not() {
             .expect("HTTP rate score");
         assert_eq!(metric.statistics[0].statistic, "mean");
     }
-    let original: Value = serde_json::from_slice(
+    // The type reads its decimals exactly; a plain `Value` would move their last digit.
+    let original: HttpEvidence = serde_json::from_slice(
         &fs::read(candidate.join("http-workload.json")).expect("HTTP artifact"),
     )
     .expect("parse evidence");
     let mut changed = original.clone();
-    changed["collector_version"] = json!("curl 99.0.0 incompatible build");
+    changed.collector_version = "curl 99.0.0 incompatible build".to_owned();
     rewrite_http_artifact(&candidate, &changed);
     assert!(
         runtime_profiler::validate_bundle(&candidate)
@@ -504,7 +506,7 @@ fn dynamic_ports_compare_but_collector_changes_and_forged_metrics_do_not() {
             .contains("identities")
     );
     let mut forged = original.clone();
-    forged["samples"][0]["duration_ms"] = json!(9.0);
+    forged.samples[0].duration_ms = 9.0;
     rewrite_http_artifact(&candidate, &forged);
     assert!(
         !runtime_profiler::validate_bundle(&candidate)
@@ -512,7 +514,7 @@ fn dynamic_ports_compare_but_collector_changes_and_forged_metrics_do_not() {
             .valid
     );
     forged = original;
-    forged["batches"] = json!([]);
+    forged.batches.clear();
     rewrite_http_artifact(&candidate, &forged);
     assert!(
         !runtime_profiler::validate_bundle(&candidate)
@@ -525,7 +527,7 @@ fn dynamic_ports_compare_but_collector_changes_and_forged_metrics_do_not() {
 fn evidence_validation_counts_warmups_toward_total_request_limit() {
     use runtime_profiler::contract::TargetEvidence;
     use runtime_profiler::http_workload::{
-        HttpBatch, HttpEvidence, HttpSample, metrics_from_evidence, validate_evidence,
+        HttpBatch, HttpSample, metrics_from_evidence, validate_evidence,
     };
     let root = tempfile::tempdir().expect("temporary fixture");
     let scenario = scenario(root.path(), "/", 200);

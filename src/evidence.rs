@@ -9,6 +9,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::bundle::validate_bundle;
 use crate::contract::BundleManifest;
 use crate::digest::sha256_file;
+use crate::json::Number;
 
 pub const AGENT_EVIDENCE_SCHEMA_VERSION: u32 = 1;
 pub const RUNTIME_PROFILE_BUNDLE_KIND: &str = "runtime-profile-bundle";
@@ -29,16 +30,14 @@ pub struct AgentEvidenceReference {
         deserialize_with = "deserialize_size_bytes",
         skip_serializing_if = "Option::is_none"
     )]
-    pub size_bytes: Option<serde_json::Number>,
+    pub size_bytes: Option<Number>,
 }
 
-fn deserialize_size_bytes<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<serde_json::Number>, D::Error>
+fn deserialize_size_bytes<'de, D>(deserializer: D) -> std::result::Result<Option<Number>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let size = Option::<serde_json::Number>::deserialize(deserializer)?;
+    let size = Option::<Number>::deserialize(deserializer)?;
     if let Some(number) = &size
         && !is_nonnegative_integer(number)
     {
@@ -49,11 +48,11 @@ where
     Ok(size)
 }
 
-fn is_nonnegative_integer(number: &serde_json::Number) -> bool {
-    let representation = number.to_string();
+fn is_nonnegative_integer(number: &Number) -> bool {
+    let representation = number.as_str();
     let (coefficient, exponent) = representation
         .split_once(['e', 'E'])
-        .unwrap_or((representation.as_str(), "0"));
+        .unwrap_or((representation, "0"));
     let unsigned_coefficient = coefficient.trim_start_matches('-');
     if unsigned_coefficient
         .bytes()

@@ -281,6 +281,7 @@ pub struct MetricsDocument {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MeasurementSample {
     pub iteration: u32,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub duration_ms: f64,
     pub max_rss_kib: Option<u64>,
     pub exit_code: Option<i32>,
@@ -306,10 +307,15 @@ pub enum PreferredDirection {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Statistics {
     pub sample_count: usize,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub minimum: f64,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub maximum: f64,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub mean: f64,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub median: f64,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub p95: f64,
 }
 

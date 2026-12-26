@@ -38,8 +38,11 @@ pub struct HttpEvidence {
     pub adapter_digest: String,
     pub concurrency: u32,
     pub request_count_per_iteration: u32,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub fixture_setup_ms: f64,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub fixture_teardown_ms: f64,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub collector_wall_time_ms: f64,
     pub overhead_status: String,
     pub batches: Vec<HttpBatch>,
@@ -50,6 +53,7 @@ pub struct HttpEvidence {
 #[serde(deny_unknown_fields)]
 pub struct HttpBatch {
     pub iteration: u32,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub wall_time_ms: f64,
 }
 
@@ -62,6 +66,7 @@ pub struct HttpSample {
     pub status_code: u16,
     pub expected_status: u16,
     pub curl_exit_code: i32,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     pub duration_ms: f64,
     pub response_bytes: u64,
     pub succeeded: bool,
@@ -73,6 +78,7 @@ struct CurlSample {
     request_index: u32,
     status_code: String,
     exit_code: i32,
+    #[serde(deserialize_with = "crate::json::exact_f64")]
     time_total: f64,
     size_download: u64,
 }
