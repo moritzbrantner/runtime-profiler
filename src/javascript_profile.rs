@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::capture::execute_prepared_command;
 use crate::contract::{
@@ -104,14 +104,27 @@ pub struct HeapEntry {
 #[serde(rename_all = "camelCase")]
 struct CpuProfile {
     nodes: Vec<CpuNode>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "whole_us")]
     start_time: i64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "whole_us")]
     end_time: i64,
     #[serde(default)]
     samples: Vec<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "whole_us_list")]
     time_deltas: Vec<i64>,
+}
+
+/// The CPU profile format allows any number as a time, and Bun writes fractional microseconds.
+fn whole_us<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    crate::json::exact_f64(deserializer).map(round_us)
+}
+
+fn whole_us_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i64>, D::Error> {
+    crate::json::exact_f64s(deserializer).map(|values| values.into_iter().map(round_us).collect())
+}
+
+fn round_us(value: f64) -> i64 {
+    value.round() as i64
 }
 
 #[derive(Debug, Deserialize)]
@@ -824,6 +837,26 @@ mod tests {
             "runtime-or-library"
         );
         assert_eq!(document.target_toolchain_kind.as_deref(), Some("bun"));
+    }
+
+    #[test]
+    fn cpu_profile_accepts_the_fractional_times_bun_writes() {
+        // Time shape of a real Bun 1.5.0 profile.
+        let profile = CPU_PROFILE
+            .replace("\"startTime\": 1000", "\"startTime\": 1798354463650356.8")
+            .replace("\"endTime\": 6000", "\"endTime\": 1798354463655357.2")
+            .replace("[0, 1000,", "[0, 1000.4,");
+        let (document, cpu) = normalize_cpu_profile(
+            profile.as_bytes(),
+            &context(),
+            "bun 1.5.0".to_owned(),
+            "bun",
+            "a".repeat(64),
+        )
+        .expect("normalize");
+        assert_eq!(cpu.profiled_duration_us, 5_000);
+        assert_eq!(document.total_weight, 5_000);
+        assert_eq!(document.hotspots[0].symbol, "fib");
     }
 
     #[test]
