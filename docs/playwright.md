@@ -80,7 +80,7 @@ The profiler aggregates only explicitly instrumented boundary sections. It does 
 
 ## Reproducibility and comparison
 
-A browser bundle records the runtime identity needed for future strict comparison, but this adapter alone does not declare two browser bundles comparable and does not produce a release verdict. Browser baseline/candidate comparison must additionally prove compatible scenario/journey identity, runtime versions, viewport, trace configuration, and normalization semantics.
+A browser bundle records its scenario and journey identity, runtime versions, viewport, trace configuration and normalizer. [`compare-browser`](browser-comparability.md) checks that they match in two bundles. It does not produce a release verdict.
 
 Use one stable fixture and one stable journey identity for reference/candidate work. If the journey logic changes, treat that as a workload change rather than silently comparing the resulting evidence.
 

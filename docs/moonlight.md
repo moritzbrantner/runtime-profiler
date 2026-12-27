@@ -1,12 +1,24 @@
 # Moonlight integration contract
 
-This document specifies the **planned producer-specific adapter boundary** between
-runtime-profiler bundles and Moonlight. It is intentionally downstream of the
-neutral landscape contracts:
+This document specifies the boundary between runtime-profiler bundles and
+Moonlight. Moonlight's `moonlight-runtime-profile` command is the adapter; its
+[runtime evaluation guide](https://github.com/moritzbrantner/moonlight/blob/main/docs/moonlight/runtime-evaluation.md)
+covers policies and exit codes.
+
+```sh
+moonlight-runtime-profile --runtime-profiler runtime-profiler \
+  --reference .runtime-profiler/reference --reference-uri <URI> \
+  --candidate .runtime-profiler/candidate --candidate-uri <URI> \
+  --minimum-score 95
+```
+
+Without `--minimum-score` or a policy file the result is `inconclusive`.
+
+The adapter builds on the neutral landscape contracts:
 
 1. runtime-profiler exposes a complete immutable bundle as an `agent.evidence/v1` reference;
 2. Moonlight exposes its evaluation as `agent.evaluation-result/v1`;
-3. only then does a Moonlight adapter consume the profiler-native bundle described here.
+3. the adapter consumes the profiler-native bundle described here.
 
 The adapter may understand runtime-profiler bundle internals. The orchestrator,
 `coding-tooling`, and `coding-agent-conventions` must not need to.

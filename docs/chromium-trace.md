@@ -1,6 +1,6 @@
 # Chromium trace analysis
 
-`runtime-profiler analyze-chromium-trace` normalizes an existing Chromium performance trace into bounded descriptive browser-runtime evidence. It is the parser/normalization foundation for the planned Playwright journey adapter; it does not launch a browser or create a runtime-profiler bundle yet.
+`runtime-profiler analyze-chromium-trace` normalizes an existing Chromium performance trace into bounded descriptive browser-runtime evidence. It neither launches a browser nor creates a bundle. The [Playwright journey capture](playwright.md) does both and uses the same normalization.
 
 ```bash
 cargo run -- analyze-chromium-trace --trace trace.json --json
@@ -41,6 +41,6 @@ Input is bounded to 64 MiB and 500,000 events. Normalized output keeps at most 1
 
 Trace event argument objects are ignored except for the thread name used to identify the renderer main thread. URLs, request payloads, DOM data, and other trace args are therefore not copied into normalized evidence by this parser.
 
-## Next integration step
+## Traces in bundles
 
-The Playwright adapter will own browser execution and raw-trace capture, then invoke this parser and store both the raw trace and bounded normalized result in the immutable evidence bundle. Browser/runtime version and trace-configuration identity must be added before baseline/candidate browser evidence is treated as strictly comparable.
+A browser-journey capture stores the raw trace and this normalized summary in one immutable bundle, together with the browser, runtime and trace configuration. `compare-browser` uses that identity to decide whether two bundles are strictly comparable; see [Browser comparability](browser-comparability.md).

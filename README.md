@@ -42,8 +42,8 @@ Moonlight / evaluator (project policy and verdict)
 The profiler-specific bundle remains the source artifact. `agent.evidence/v1`
 is only the neutral reference envelope when evidence crosses an independently
 owned component boundary; it does not duplicate measurements or pull evaluator
-policy into this repository. Direct Moonlight bundle support is a separate
-adapter step after both components expose their neutral landscape boundaries.
+policy into this repository. Moonlight reads bundles directly through its own
+`moonlight-runtime-profile` adapter; see the [Moonlight contract](docs/moonlight.md).
 
 ## Current release
 
@@ -67,8 +67,8 @@ the journey module, embedded Playwright driver, and Chromium trace normalizer,
 and `compare-browser` verifies strict browser identity before reporting only
 `comparable`, `incomparable`, or `insufficient-evidence`. Browser guidance is
 derived from bounded normalized summaries; raw trace events are not copied into
-agent prompts. Lighthouse, React render-budget ingestion, Expo/Tauri adapters,
-and flagship consumer dogfooding remain roadmap work.
+agent prompts. Lighthouse, React render-budget ingestion and Expo/Tauri adapters
+remain roadmap work.
 
 Linux resident memory is sampled from `VmRSS`; `process.max_observed_rss` is the
 largest sampled value and is deliberately not presented as an exact OS peak.
