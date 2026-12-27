@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 const TRACE_CATEGORIES = [
   "devtools.timeline",
+  // Chromium emits RunTask, the boundary of each main-thread task, only here.
+  "disabled-by-default-devtools.timeline",
   "v8",
   "v8.execute",
   "blink.user_timing",

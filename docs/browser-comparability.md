@@ -46,6 +46,8 @@ See [Browser hot-path identity](browser-hot-path-identity.md) for the full bound
 
 Browser bundles captured before journey, adapter, and normalizer digests were recorded remain valid immutable evidence. They are not silently upgraded to strict comparison evidence. `compare-browser` reports `insufficient-evidence` when those identity fields are absent.
 
+Bundles captured without the `disabled-by-default-devtools.timeline` trace category have no task boundaries, so they are `incomparable` with current captures.
+
 Capture a new reference bundle with the current profiler before using strict browser comparison.
 
 ## Ownership boundary

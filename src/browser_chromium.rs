@@ -112,7 +112,8 @@ pub fn collector_plan() -> CollectorPlan {
     configuration.insert("viewport".to_owned(), "1280x720".to_owned());
     configuration.insert(
         "trace_categories".to_owned(),
-        "devtools.timeline,v8,v8.execute,blink.user_timing".to_owned(),
+        "devtools.timeline,disabled-by-default-devtools.timeline,v8,v8.execute,blink.user_timing"
+            .to_owned(),
     );
     CollectorPlan {
         id: COLLECTOR_ID.to_owned(),
