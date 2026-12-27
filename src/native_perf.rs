@@ -575,6 +575,9 @@ fn bounded_call_paths(report: &str) -> Result<(BTreeMap<String, ParsedCallPaths>
     let mut aggregated: BTreeMap<String, BTreeMap<Vec<String>, u64>> = BTreeMap::new();
     let mut processed_lines = 0_usize;
     let mut unique_paths = 0_usize;
+    // The symbol whose paths follow. A sample in inlined code ends its path
+    // with the inlined function, so the last frame alone names the wrong symbol.
+    let mut sampled_symbol: Option<String> = None;
 
     for line in report.lines() {
         processed_lines += 1;
@@ -588,11 +591,11 @@ fn bounded_call_paths(report: &str) -> Result<(BTreeMap<String, ParsedCallPaths>
             "perf folded call-path line exceeds the safety limit"
         );
         let trimmed = line.trim();
-        if trimmed.is_empty()
-            || trimmed.starts_with('#')
-            || !trimmed.contains(';')
-            || is_folded_symbol_header(trimmed)
-        {
+        if let Some(symbol) = folded_header_symbol(trimmed) {
+            sampled_symbol = Some(bounded_field(symbol, "call-path symbol")?);
+            continue;
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') || !trimmed.contains(';') {
             continue;
         }
 
@@ -611,8 +614,9 @@ fn bounded_call_paths(report: &str) -> Result<(BTreeMap<String, ParsedCallPaths>
             "perf folded call path exceeds the {} frame safety limit",
             MAX_CALL_PATH_FRAMES
         );
-        let leaf = frames
-            .last()
+        let leaf = sampled_symbol
+            .as_ref()
+            .or(frames.last())
             .context("perf folded call path has no leaf frame")?
             .clone();
         if unique_paths == MAX_CALL_PATHS_TOTAL
@@ -686,13 +690,24 @@ fn parse_folded_call_path_line(line: &str) -> Result<(u64, &str)> {
     bail!("malformed perf folded call-path row: missing sample count")
 }
 
-/// perf prints a `<percent>%  [.] <symbol>` header before each symbol's folded
-/// paths; Rust symbols such as `[f32; 3]` make it look like a path row.
-fn is_folded_symbol_header(line: &str) -> bool {
-    line.split_whitespace()
-        .next()
-        .and_then(|first| first.strip_suffix('%'))
-        .is_some_and(|percent| percent.parse::<f64>().is_ok())
+/// The symbol of the `<percent>%  [.] <symbol>` header that perf prints before
+/// each symbol's folded paths. perf 7 pads the symbol and appends IPC columns,
+/// always at least two spaces apart.
+fn folded_header_symbol(line: &str) -> Option<&str> {
+    let (percent, rest) = line.split_once('%')?;
+    percent.parse::<f64>().ok()?;
+    let rest = rest.trim_start();
+    let symbol = rest.split_once("  ").map_or(rest, |(symbol, _)| symbol);
+    Some(without_privilege_marker(symbol)).filter(|symbol| !symbol.is_empty())
+}
+
+/// Flat rows and folded headers carry perf's `[.] ` / `[k] ` marker; call-path
+/// frames do not.
+fn without_privilege_marker(symbol: &str) -> &str {
+    symbol
+        .strip_prefix("[.] ")
+        .or_else(|| symbol.strip_prefix("[k] "))
+        .unwrap_or(symbol)
 }
 
 /// Splits a folded stack on `;` separators, ignoring `;` inside `[...]`
@@ -730,14 +745,7 @@ fn attach_call_paths(
     call_paths: &BTreeMap<String, ParsedCallPaths>,
 ) {
     for hotspot in &mut hotspots.hotspots {
-        // Flat-report symbols carry perf's `[.] ` / `[k] ` privilege marker;
-        // folded call-path frames do not.
-        let symbol = hotspot
-            .symbol
-            .strip_prefix("[.] ")
-            .or_else(|| hotspot.symbol.strip_prefix("[k] "))
-            .unwrap_or(&hotspot.symbol);
-        if let Some(paths) = call_paths.get(symbol) {
+        if let Some(paths) = call_paths.get(without_privilege_marker(&hotspot.symbol)) {
             hotspot.call_paths = paths.paths.clone();
             hotspot.call_paths_truncated = paths.truncated;
         }
@@ -1099,6 +1107,39 @@ mod tests {
         );
         assert_eq!(paths[1].samples, 2);
         assert_eq!(paths[1].frames[1].symbol, "[unknown]");
+    }
+
+    #[test]
+    fn call_paths_of_inlined_code_belong_to_the_sampled_symbol() {
+        // perf 7.0.14 output shape: samples in inlined code end their path with
+        // the inlined functions, below the symbol named by the header.
+        let mut hotspots = parse_perf_report(
+            "9\t900\tsrc/main.rs:10\t[.] sim::step\texample\n\
+             2\t200\tsrc/main.rs:20\t[.] sim::plan\texample\n",
+            &loaded_scenario(),
+            "perf version test".to_owned(),
+            None,
+        )
+        .expect("parse flat report");
+        let (call_paths, _) = bounded_call_paths(
+            "    81.82%  [.] sim::step            -      -    \n\
+             6 main;sim::step;core::ops::Add::add (inlined)\n\
+             3 main;sim::step\n\
+             \n\
+             \x20   18.18%  [.] sim::plan            1.20   [ 40.0%]\n\
+             2 main;sim::plan;core::ops::Add::add (inlined)\n",
+        )
+        .expect("parse folded call paths");
+        attach_call_paths(&mut hotspots, &call_paths);
+
+        let samples = |index: usize| -> Vec<u64> {
+            let paths = &hotspots.hotspots[index].call_paths;
+            paths.iter().map(|path| path.samples).collect()
+        };
+        assert_eq!(samples(0), [6, 3]);
+        assert_eq!(samples(1), [2]);
+        let frames = &hotspots.hotspots[0].call_paths[0].frames;
+        assert_eq!(frames[2].symbol, "core::ops::Add::add (inlined)");
     }
 
     #[test]

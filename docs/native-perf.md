@@ -41,7 +41,7 @@ A successful native capture adds:
 
 The target-toolchain fingerprint is a SHA-256 digest over a versioned normalized Rust compiler identity. Raw `rustc` output is not stored. If `rustc` is unavailable, native hotspot capture remains valid descriptive evidence, but strict hotspot comparison remains insufficient because the target toolchain cannot be proven compatible.
 
-The raw report is evidence, not prompt text. Source locations are made repository-relative when safely resolvable; external absolute paths are not used as stable hotspot identities. Call paths deliberately contain symbols only. Their association with a flat hotspot is therefore symbol-level; the flat hotspot remains authoritative for source-file, line, and DSO identity.
+The raw report is evidence, not prompt text. Source locations are made repository-relative when safely resolvable; external absolute paths are not used as stable hotspot identities. Call paths deliberately contain symbols only. A path belongs to the symbol perf attributes its samples to; when the sampled code was inlined, the path ends below that symbol with the `(inlined)` functions. Their association with a flat hotspot is therefore symbol-level; the flat hotspot remains authoritative for source-file, line, and DSO identity.
 
 ## Large command reports
 
