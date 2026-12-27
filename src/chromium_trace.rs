@@ -11,6 +11,10 @@ use crate::json::Value;
 pub const CHROMIUM_TRACE_SUMMARY_SCHEMA_V1: &str = "runtime-profiler/chromium-trace-summary/v1";
 pub const LONG_TASK_THRESHOLD_US: u64 = 50_000;
 
+/// Chromium wraps every main-thread task in this event. It bounds a task but
+/// says nothing about the work inside it.
+const TASK_EVENT_NAME: &str = "RunTask";
+
 const MAX_TRACE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TRACE_EVENTS: usize = 500_000;
 const MAX_TEXT_BYTES: usize = 1_024;
@@ -59,7 +63,19 @@ pub struct ChromiumLongTask {
     pub start_us: u64,
     pub duration_us: u64,
     pub runtime_kind: String,
+    /// The longest event directly inside a `RunTask`. Absent when the task
+    /// contains no recorded event, or is not a `RunTask`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longest_event: Option<ChromiumLongTaskEvent>,
     pub evidence_ref: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChromiumLongTaskEvent {
+    pub name: String,
+    pub category: String,
+    pub duration_us: u64,
+    pub runtime_kind: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -110,6 +126,10 @@ struct TraceEvent {
 impl TraceEvent {
     fn end_us(&self) -> u64 {
         self.start_us.saturating_add(self.duration_us)
+    }
+
+    fn is_task(&self) -> bool {
+        self.name == TASK_EVENT_NAME
     }
 }
 
@@ -433,7 +453,8 @@ fn summarize_complete_events(
     let mut long_task_count = 0_usize;
     let mut long_task_total_duration_us = 0_u64;
     let mut longest_task_us: Option<u64> = None;
-    let mut long_tasks = Vec::new();
+    // A long task and the longest event directly inside it, as event indexes.
+    let mut long_tasks: Vec<(usize, Option<usize>)> = Vec::new();
     let mut hot_path_aggregates: BTreeMap<Vec<ChromiumHotPathFrame>, Aggregate> = BTreeMap::new();
     let mut hot_paths_truncated = false;
     let mut hot_path_depth_truncated = false;
@@ -484,8 +505,23 @@ fn summarize_complete_events(
                 long_task_total_duration_us =
                     long_task_total_duration_us.saturating_add(event.duration_us);
                 longest_task_us = Some(longest_task_us.unwrap_or_default().max(event.duration_us));
-                retain_long_task(&mut long_tasks, event);
+                long_tasks.push((index, None));
             }
+        } else if let ([parent], Some((task, longest))) = (stack.as_slice(), long_tasks.last_mut())
+        {
+            if task == parent
+                && events[*task].is_task()
+                && longest.is_none_or(|longest| event.duration_us > events[longest].duration_us)
+            {
+                *longest = Some(index);
+            }
+        }
+
+        // Task wrappers would be the root of every path and count all work as
+        // `other`, so they only bound tasks.
+        if event.is_task() {
+            stack.push(index);
+            continue;
         }
 
         let runtime = runtime_kind(&event.name, &event.category);
@@ -497,7 +533,9 @@ fn summarize_complete_events(
 
         let mut path = stack
             .iter()
-            .map(|parent_index| frame(&events[*parent_index]))
+            .map(|parent_index| &events[*parent_index])
+            .filter(|parent| !parent.is_task())
+            .map(frame)
             .chain(std::iter::once(frame(event)))
             .collect::<Vec<_>>();
         if path.len() > MAX_HOT_PATH_DEPTH {
@@ -534,14 +572,20 @@ fn summarize_complete_events(
         hot_paths.truncate(MAX_HOT_PATHS);
     }
 
-    long_tasks.sort_by(|left, right| {
+    long_tasks.sort_by(|(left, _), (right, _)| {
+        let (left, right) = (&events[*left], &events[*right]);
         right
             .duration_us
             .cmp(&left.duration_us)
             .then_with(|| left.start_us.cmp(&right.start_us))
             .then_with(|| left.name.cmp(&right.name))
     });
+    long_tasks.truncate(MAX_LONG_TASKS);
     let long_tasks_truncated = long_task_count > long_tasks.len();
+    let long_tasks = long_tasks
+        .into_iter()
+        .map(|(task, longest)| long_task(&events[task], longest.map(|index| &events[index])))
+        .collect();
 
     let runtime_attribution = runtime_aggregates
         .into_iter()
@@ -599,21 +643,7 @@ fn summarize_complete_events(
     }
 }
 
-fn retain_long_task(long_tasks: &mut Vec<ChromiumLongTask>, event: &TraceEvent) {
-    long_tasks.push(long_task(event));
-    if long_tasks.len() > MAX_LONG_TASKS {
-        long_tasks.sort_by(|left, right| {
-            right
-                .duration_us
-                .cmp(&left.duration_us)
-                .then_with(|| left.start_us.cmp(&right.start_us))
-                .then_with(|| left.name.cmp(&right.name))
-        });
-        long_tasks.truncate(MAX_LONG_TASKS);
-    }
-}
-
-fn long_task(event: &TraceEvent) -> ChromiumLongTask {
+fn long_task(event: &TraceEvent, longest_event: Option<&TraceEvent>) -> ChromiumLongTask {
     let identity = format!(
         "{}\0{}\0{}\0{}\0{}\0{}",
         event.process_id,
@@ -631,6 +661,12 @@ fn long_task(event: &TraceEvent) -> ChromiumLongTask {
         start_us: event.start_us,
         duration_us: event.duration_us,
         runtime_kind: runtime_kind(&event.name, &event.category).to_owned(),
+        longest_event: longest_event.map(|event| ChromiumLongTaskEvent {
+            name: event.name.clone(),
+            category: event.category.clone(),
+            duration_us: event.duration_us,
+            runtime_kind: runtime_kind(&event.name, &event.category).to_owned(),
+        }),
         evidence_ref: format!("chromium-trace-summary.json#{id}"),
     }
 }
@@ -819,11 +855,10 @@ mod tests {
         assert_eq!(summary.longest_task_us, Some(100_000));
         assert_eq!(summary.long_tasks[0].name, "RunTask");
         assert!(summary.hot_paths.iter().any(|path| {
-            path.frames.iter().map(|frame| frame.name.as_str()).eq([
-                "RunTask",
-                "FunctionCall",
-                "WebAssembly.execute",
-            ])
+            path.frames
+                .iter()
+                .map(|frame| frame.name.as_str())
+                .eq(["FunctionCall", "WebAssembly.execute"])
         }));
         assert!(summary.runtime_attribution.iter().any(|entry| {
             entry.runtime_kind == "wasm" && entry.inclusive_duration_us == 40_000
@@ -832,6 +867,38 @@ mod tests {
         assert_eq!(summary.boundary_markers[0].direction, "js-to-wasm");
         assert_eq!(summary.boundary_markers[0].label, "update-map");
         assert_eq!(summary.boundary_markers[0].total_duration_us, 600);
+    }
+
+    #[test]
+    fn short_events_in_one_task_add_up_to_a_long_task() {
+        // Shape of a real capture: one frame ran two 30 ms animation callbacks.
+        let trace = json!([
+            {"ph":"M","name":"thread_name","pid":1,"tid":2,"args":{"name":"CrRendererMain"}},
+            {"ph":"X","name":"RunTask","cat":"disabled-by-default-devtools.timeline","pid":1,"tid":2,"ts":0,"dur":60400},
+            {"ph":"X","name":"FireAnimationFrame","cat":"devtools.timeline","pid":1,"tid":2,"ts":100,"dur":30000},
+            {"ph":"X","name":"FunctionCall","cat":"devtools.timeline","pid":1,"tid":2,"ts":110,"dur":29900},
+            {"ph":"X","name":"FireAnimationFrame","cat":"devtools.timeline","pid":1,"tid":2,"ts":30200,"dur":30100},
+            {"ph":"X","name":"RunTask","cat":"disabled-by-default-devtools.timeline","pid":1,"tid":2,"ts":70000,"dur":50}
+        ]);
+        let summary =
+            analyze_chromium_trace_bytes(&serde_json::to_vec(&trace).unwrap()).expect("summary");
+        assert_eq!(summary.top_level_task_count, 2);
+        assert_eq!(summary.long_task_count, 1);
+        assert_eq!(summary.longest_task_us, Some(60_400));
+        let longest = summary.long_tasks[0].longest_event.as_ref().unwrap();
+        assert_eq!(
+            (longest.name.as_str(), longest.duration_us),
+            ("FireAnimationFrame", 30_100)
+        );
+        assert_eq!(summary.hot_path_count, 2);
+        assert_eq!(summary.hot_paths[0].frames.len(), 1);
+        assert_eq!(summary.hot_paths[0].total_duration_us, 60_100);
+        let other = summary
+            .runtime_attribution
+            .iter()
+            .find(|entry| entry.runtime_kind == "other")
+            .unwrap();
+        assert_eq!(other.inclusive_duration_us, 60_100);
     }
 
     #[test]

@@ -13,10 +13,12 @@ The parser accepts Chromium's object form (`{"traceEvents": [...]}`) and a raw e
 The v1 summary reports:
 
 - top-level renderer-main-thread tasks and observed duration;
-- tasks at or above the 50 ms long-task threshold;
+- tasks at or above the 50 ms long-task threshold, each with the longest event directly inside it (`longest_event`);
 - bounded nested event-name paths, ordered by descriptive inclusive event duration;
 - descriptive runtime attribution for events explicitly identifiable as JavaScript/V8, WASM/WebAssembly, or other;
 - optional explicit JS-to-WASM and WASM-to-JS boundary measures.
+
+Chromium marks each main-thread task with a `RunTask` event, but only in traces that include the `disabled-by-default-devtools.timeline` category, which browser-journey captures request. `RunTask` sets the task boundaries and is left out of hot paths and runtime attribution. Without that category, every outermost event counts as its own task, so a long task made of several shorter events is not found.
 
 Nested Chromium events overlap by design, so hot-path and runtime-attribution duration is inclusive descriptive evidence, not exclusive CPU time. Worker, compositor, GPU, network, and other threads are not summarized in this slice.
 

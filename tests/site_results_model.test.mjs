@@ -126,6 +126,12 @@ test("result explorer projects bounded Chromium evidence and truncation", () => 
             start_us: 100,
             duration_us: 75_000,
             runtime_kind: "javascript",
+            longest_event: {
+              name: "FireAnimationFrame",
+              category: "devtools.timeline",
+              duration_us: 40_000,
+              runtime_kind: "other",
+            },
             evidence_ref: "chromium-trace-summary.json#task",
           },
         ],
@@ -169,6 +175,7 @@ test("result explorer projects bounded Chromium evidence and truncation", () => 
 
   assert.equal(model.browserProfile.summary.longTaskCount, 1);
   assert.equal(model.browserProfile.summary.longTasksTruncated, true);
+  assert.equal(model.browserProfile.longTasks[0].longestEvent, "FireAnimationFrame");
   assert.equal(model.browserProfile.summary.hotPathsTruncated, true);
   assert.equal(model.browserProfile.summary.hotPathDepthTruncated, true);
   assert.equal(model.browserProfile.summary.boundaryMarkersTruncated, true);

@@ -58,6 +58,17 @@
           "start_us": { "type": "integer", "minimum": 0 },
           "duration_us": { "type": "integer", "minimum": 0 },
           "runtime_kind": { "enum": ["javascript", "wasm", "other"] },
+          "longest_event": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "category", "duration_us", "runtime_kind"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 1024 },
+              "category": { "type": "string", "maxLength": 1024 },
+              "duration_us": { "type": "integer", "minimum": 0 },
+              "runtime_kind": { "enum": ["javascript", "wasm", "other"] }
+            }
+          },
           "evidence_ref": { "type": "string", "minLength": 1 }
         }
       }

@@ -247,6 +247,7 @@ function renderBrowser(model: ResultModel): void {
     mustElement("#long-tasks-table"),
     [
       textColumn("Task", "name", "code"),
+      textColumn("Longest event inside", "longestEvent", "code"),
       textColumn("Runtime", "runtimeKind"),
       numericColumn("Start", (row) => formatUs(row.startUs as number | null)),
       numericColumn("Duration", (row) => formatUs(row.durationUs as number | null)),
