@@ -300,6 +300,7 @@ export function buildResultModel(report: BundleValidationReport): ResultModel {
             startUs: numberOrNull(task.start_us),
             durationUs: numberOrNull(task.duration_us),
             runtimeKind: stringOrNull(task.runtime_kind),
+            longestEvent: stringOrNull(records([task.longest_event])[0]?.name),
             evidenceRef: stringOrNull(task.evidence_ref),
           })),
           hotPaths: records(browserSummary.hot_paths).map((path) => ({

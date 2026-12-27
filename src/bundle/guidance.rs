@@ -99,10 +99,16 @@ pub(super) fn build_guidance(
                 .map(|task| AgentObservation {
                     id: task.id.clone(),
                     summary: format!(
-                        "Observed Chromium long task `{}` lasting {} us on the renderer main thread ({})",
+                        "Observed Chromium long task `{}` lasting {} us on the renderer main thread ({}){}",
                         bounded_guidance_label(&task.name),
                         task.duration_us,
-                        task.runtime_kind
+                        task.runtime_kind,
+                        task.longest_event.as_ref().map_or_else(String::new, |event| format!(
+                            "; its longest event was `{}` with {} us ({})",
+                            bounded_guidance_label(&event.name),
+                            event.duration_us,
+                            event.runtime_kind
+                        ))
                     ),
                     evidence_ref: task.evidence_ref.clone(),
                 }),
@@ -232,7 +238,7 @@ mod tests {
     use crate::browser_chromium::RAW_TRACE_ARTIFACT;
     use crate::chromium_trace::{
         CHROMIUM_TRACE_SUMMARY_SCHEMA_V1, ChromiumBoundaryMarker, ChromiumHotPath,
-        ChromiumHotPathFrame, ChromiumLongTask, ChromiumMainThread,
+        ChromiumHotPathFrame, ChromiumLongTask, ChromiumLongTaskEvent, ChromiumMainThread,
     };
     use crate::contract::{HOTSPOTS_SCHEMA_V1, METRICS_SCHEMA_V1};
 
@@ -294,6 +300,12 @@ mod tests {
                     start_us: index * 100_000,
                     duration_us: 100_000 + index,
                     runtime_kind: "javascript".to_owned(),
+                    longest_event: (index == 0).then(|| ChromiumLongTaskEvent {
+                        name: "Layout\n`untrusted`".to_owned(),
+                        category: "devtools.timeline".to_owned(),
+                        duration_us: 90_000,
+                        runtime_kind: "other".to_owned(),
+                    }),
                     evidence_ref: format!("chromium-trace-summary.json#long-{index}"),
                 })
                 .collect(),
@@ -438,6 +450,9 @@ mod tests {
             observation
                 .summary
                 .contains("instrumented-section duration")
+        }));
+        assert!(guidance.observations.iter().any(|observation| {
+            observation.id == "long-0" && observation.summary.contains("; its longest event was `")
         }));
         assert!(
             guidance
