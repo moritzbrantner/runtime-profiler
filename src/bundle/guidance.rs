@@ -7,7 +7,7 @@ use crate::browser_chromium::{BROWSER_RUNTIME_ARTIFACT, TRACE_SUMMARY_ARTIFACT};
 use crate::chromium_trace::ChromiumTraceSummary;
 use crate::contract::{
     AgentGuidance, AgentObservation, GUIDANCE_SCHEMA_V1, HotspotsDocument, MetricSummary,
-    MetricsDocument,
+    MetricsDocument, PROCESS_MAX_OBSERVED_RSS_ID, PROCESS_MAX_RSS_V1_ID,
 };
 
 const MAX_HOTSPOT_GUIDANCE: usize = 5;
@@ -36,9 +36,15 @@ pub(super) fn build_guidance(
     hotspots: &HotspotsDocument,
     browser_summary: Option<&ChromiumTraceSummary>,
 ) -> AgentGuidance {
+    // `process.max_rss` repeats this metric under its old name.
+    let has_observed_rss = metrics
+        .metrics
+        .iter()
+        .any(|metric| metric.id == PROCESS_MAX_OBSERVED_RSS_ID);
     let mut observations: Vec<AgentObservation> = metrics
         .metrics
         .iter()
+        .filter(|metric| !(has_observed_rss && metric.id == PROCESS_MAX_RSS_V1_ID))
         .map(|metric| AgentObservation {
             id: metric.id.clone(),
             summary: summarize_metric(metric),
@@ -240,7 +246,7 @@ mod tests {
         CHROMIUM_TRACE_SUMMARY_SCHEMA_V1, ChromiumBoundaryMarker, ChromiumHotPath,
         ChromiumHotPathFrame, ChromiumLongTask, ChromiumLongTaskEvent, ChromiumMainThread,
     };
-    use crate::contract::{HOTSPOTS_SCHEMA_V1, METRICS_SCHEMA_V1};
+    use crate::contract::{HOTSPOTS_SCHEMA_V1, METRICS_SCHEMA_V1, PreferredDirection};
 
     fn empty_metrics() -> MetricsDocument {
         MetricsDocument {
@@ -342,6 +348,30 @@ mod tests {
                 .collect(),
             limitations: Vec::new(),
         }
+    }
+
+    #[test]
+    fn memory_is_reported_once() {
+        let metric = |id: &str| MetricSummary {
+            id: id.to_owned(),
+            unit: "KiB".to_owned(),
+            preferred_direction: PreferredDirection::Lower,
+            statistics: crate::capture::statistics(&[1024.0]),
+        };
+        let ids = |metric_ids: &[&str]| -> Vec<String> {
+            let mut metrics = empty_metrics();
+            metrics.metrics = metric_ids.iter().map(|id| metric(id)).collect();
+            build_guidance(&metrics, &empty_hotspots(), None)
+                .observations
+                .into_iter()
+                .map(|observation| observation.id)
+                .collect()
+        };
+        assert_eq!(
+            ids(&[PROCESS_MAX_RSS_V1_ID, PROCESS_MAX_OBSERVED_RSS_ID]),
+            [PROCESS_MAX_OBSERVED_RSS_ID]
+        );
+        assert_eq!(ids(&[PROCESS_MAX_RSS_V1_ID]), [PROCESS_MAX_RSS_V1_ID]);
     }
 
     fn native_hotspots(count: u64) -> HotspotsDocument {

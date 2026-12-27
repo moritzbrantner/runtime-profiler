@@ -19,7 +19,7 @@ bundle can be validated without access to the original repository.
 
 ## Phase 2 — Workload and service adapters
 
-- [ ] HTTP workload adapter with bounded request bodies and status summaries.
+- [x] HTTP workload adapter with bounded request bodies and status summaries; see [HTTP workloads](docs/http-workloads.md).
 - [ ] Docker Compose target lifecycle and health checks.
 - [ ] Fixture setup and teardown commands with explicit failure semantics.
 - [ ] OpenTelemetry trace and metric ingestion.
@@ -32,9 +32,9 @@ represented as one self-contained evidence bundle.
 
 - [x] .NET EventPipe adapter (`dotnet-counters`, `dotnet-trace`); see [runtime adapters](docs/runtime-adapters.md).
 - [ ] .NET GC heap dumps (`dotnet-gcdump`).
-- [ ] Rust/native pprof or `perf` adapter with symbolization metadata.
+- [x] Rust/native `perf` adapter with symbolization metadata; see [native perf](docs/native-perf.md).
 - [x] Bun/JavaScript CPU and heap profile adapter (`javascript-profile`).
-- [ ] Standard hotspot contract with symbol, file, line, and confidence.
+- [x] Standard hotspot contract with symbol, file, line, and confidence.
 
 Exit criterion: slow or resource-heavy service behavior can be traced to a
 bounded set of source-level hotspots.
@@ -49,12 +49,11 @@ bounded set of source-level hotspots.
 - [ ] Lighthouse navigation, timespan, and snapshot evidence.
 - [ ] React render-budget evidence ingestion.
 - [ ] Tauri and Expo adapter discovery.
-- [ ] Flagship consumer dogfood proving reference/candidate capture in a maintained web repository.
+- [x] Flagship consumer dogfood proving reference/candidate capture in a maintained web repository (`maps`).
 
 Phase 4 is not complete. The shipped browser foundation provides capture,
 normalization, identity, comparison preconditions, and bounded guidance; it does
-not yet provide Lighthouse, React-render, desktop/mobile adapters, or the full
-consumer dogfood path.
+not yet provide Lighthouse, React-render, or desktop/mobile adapters.
 
 Exit criterion: frontend and backend evidence share the same scenario identity
 and can be correlated without embedding raw traces in an agent prompt.
@@ -62,7 +61,7 @@ and can be correlated without embedding raw traces in an agent prompt.
 ## Phase 5 — Ecosystem integration and dogfooding
 
 - [ ] `coding-tooling` detection and invocation adapter.
-- [ ] Moonlight baseline/candidate bundle importer.
+- [x] Moonlight baseline/candidate bundle importer (`moonlight-runtime-profile`); see the [Moonlight contract](docs/moonlight.md).
 - [ ] Agent-loop-orchestrator run contract.
 - [ ] Convention profiles for performance work.
 - [ ] Dogfood against runtime-profiler and Moonlight.
