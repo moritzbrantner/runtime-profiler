@@ -327,6 +327,9 @@ fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {
 
 fn print_summary(metrics: &MetricsDocument) {
     println!("Scenario: {}", metrics.scenario_id);
+    if let Some(failed) = metrics.failed_samples() {
+        println!("Warning: {failed}");
+    }
     for metric in &metrics.metrics {
         println!(
             "{}: median={:.3} {}, p95={:.3} {}, mean={:.3} {}, samples={}",

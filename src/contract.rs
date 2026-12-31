@@ -278,6 +278,27 @@ pub struct MetricsDocument {
     pub metrics: Vec<MetricSummary>,
 }
 
+impl MetricsDocument {
+    /// Says how many measured samples failed, or nothing when all succeeded.
+    #[must_use]
+    pub fn failed_samples(&self) -> Option<String> {
+        let failed = self.samples.iter().filter(|sample| !sample.succeeded);
+        let timed_out = failed.clone().filter(|sample| sample.timed_out).count();
+        let failed = failed.count();
+        (failed > 0).then(|| {
+            let timeouts = if timed_out > 0 {
+                format!(" ({timed_out} timed out)")
+            } else {
+                String::new()
+            };
+            format!(
+                "{failed} of {} measured samples failed{timeouts}; the timing and memory statistics include them",
+                self.samples.len()
+            )
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MeasurementSample {
     pub iteration: u32,

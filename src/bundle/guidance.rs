@@ -42,15 +42,25 @@ pub(super) fn build_guidance(
         .iter()
         .any(|metric| metric.id == PROCESS_MAX_OBSERVED_RSS_ID);
     let mut observations: Vec<AgentObservation> = metrics
-        .metrics
-        .iter()
-        .filter(|metric| !(has_observed_rss && metric.id == PROCESS_MAX_RSS_V1_ID))
-        .map(|metric| AgentObservation {
-            id: metric.id.clone(),
-            summary: summarize_metric(metric),
-            evidence_ref: format!("metrics.json#{}", metric.id),
+        .failed_samples()
+        .map(|summary| AgentObservation {
+            id: "failed-samples".to_owned(),
+            summary,
+            evidence_ref: "metrics.json".to_owned(),
         })
+        .into_iter()
         .collect();
+    observations.extend(
+        metrics
+            .metrics
+            .iter()
+            .filter(|metric| !(has_observed_rss && metric.id == PROCESS_MAX_RSS_V1_ID))
+            .map(|metric| AgentObservation {
+                id: metric.id.clone(),
+                summary: summarize_metric(metric),
+                evidence_ref: format!("metrics.json#{}", metric.id),
+            }),
+    );
 
     if hotspots.status == "collected" {
         let collector = bounded_guidance_label(hotspots.collector.as_deref().unwrap_or("profiler"));

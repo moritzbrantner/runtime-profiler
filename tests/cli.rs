@@ -168,10 +168,11 @@ fn timeout_terminates_descendant_process_group() {
         ])
         .output()
         .expect("run capture");
+    let stderr = String::from_utf8_lossy(&capture.stderr);
+    assert!(capture.status.success(), "capture failed: {stderr}");
     assert!(
-        capture.status.success(),
-        "capture failed: {}",
-        String::from_utf8_lossy(&capture.stderr)
+        stderr.contains("warning: 1 of 1 measured samples failed (1 timed out)"),
+        "{stderr}"
     );
 
     thread::sleep(Duration::from_millis(1_500));

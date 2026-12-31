@@ -42,6 +42,8 @@ statistic score = 100 × min(1, candidate / reference)
 
 Wall-time, memory, and future distribution-style metrics score both median and p95, then average those statistic scores. `process.success_rate` scores the mean because a binary median can hide intermittent failures. Metric scores are averaged equally into the overall score.
 
+The overall score is never above the score of `process.success_rate` or `http.success_rate`. A run that crashes early is fast and uses little memory, so without this limit a broken candidate would still score well. When samples failed in either bundle, `notes` says how many. Failures in the reference make its timings a poor baseline; capture it again.
+
 The v1 `process.max_rss` compatibility alias is canonicalized to `process.max_observed_rss` and excluded when both are present, so identical memory evidence is never double-weighted.
 
 ## Interpretation
