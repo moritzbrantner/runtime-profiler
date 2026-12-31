@@ -256,3 +256,20 @@ fn interruption_terminates_descendant_process_group() {
         "descendant process survived the interrupted capture"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_reader_that_stops_early_is_not_an_error() {
+    let (closed, stdout) = std::os::unix::net::UnixStream::pair().expect("create socket pair");
+    drop(closed);
+
+    let detect = Command::new(env!("CARGO_BIN_EXE_runtime-profiler"))
+        .arg("detect")
+        .stdout(std::os::fd::OwnedFd::from(stdout))
+        .output()
+        .expect("run detect");
+
+    let stderr = String::from_utf8_lossy(&detect.stderr);
+    assert!(detect.status.success(), "detect failed: {stderr}");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+}

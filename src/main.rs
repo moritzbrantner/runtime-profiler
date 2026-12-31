@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::ffi::OsString;
 use std::fs;
+use std::io::{self, Write};
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::process::Command;
@@ -213,7 +214,7 @@ fn main() -> Result<()> {
             if json {
                 print_json(&metrics)?;
             } else {
-                print_summary(&metrics);
+                print(|out| write_summary(out, &metrics))?;
             }
         }
         Commands::Score {
@@ -225,7 +226,7 @@ fn main() -> Result<()> {
             if json {
                 print_json(&score)?;
             } else {
-                print_score(&score);
+                print(|out| write_score(out, &score))?;
             }
         }
         Commands::CompareHotspots {
@@ -237,7 +238,7 @@ fn main() -> Result<()> {
             if json {
                 print_json(&report)?;
             } else {
-                print_hotspot_comparability(&report);
+                print(|out| write_hotspot_comparability(out, &report))?;
             }
         }
         Commands::CompareBrowser {
@@ -249,7 +250,7 @@ fn main() -> Result<()> {
             if json {
                 print_json(&report)?;
             } else {
-                print_browser_comparability(&report);
+                print(|out| write_browser_comparability(out, &report))?;
             }
         }
         Commands::AnalyzeChromiumTrace { trace, json } => {
@@ -257,7 +258,7 @@ fn main() -> Result<()> {
             if json {
                 print_json(&summary)?;
             } else {
-                print_chromium_trace_summary(&summary);
+                print(|out| write_chromium_trace_summary(out, &summary))?;
             }
         }
         Commands::RenderAgentGuidance { bundle, output } => {
@@ -271,7 +272,7 @@ fn main() -> Result<()> {
                 fs::write(&path, rendered)
                     .with_context(|| format!("failed to write guidance: {}", path.display()))?;
             } else {
-                print!("{rendered}");
+                print(|out| out.write_all(rendered.as_bytes()))?;
             }
         }
         Commands::EvidenceReference { bundle, uri } => {
@@ -320,18 +321,29 @@ fn detect() -> DetectionReport {
     }
 }
 
-fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
+/// Writes one result to stdout. A reader that stops early, such as `head`, has what it wanted,
+/// so a closed pipe is not an error here.
+fn print(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<()> {
+    let mut out = io::stdout().lock();
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result.context("failed to write to stdout"),
+    }
 }
 
-fn print_summary(metrics: &MetricsDocument) {
-    println!("Scenario: {}", metrics.scenario_id);
+fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {
+    let json = serde_json::to_string_pretty(value)?;
+    print(|out| writeln!(out, "{json}"))
+}
+
+fn write_summary(out: &mut dyn Write, metrics: &MetricsDocument) -> io::Result<()> {
+    writeln!(out, "Scenario: {}", metrics.scenario_id)?;
     if let Some(failed) = metrics.failed_samples() {
-        println!("Warning: {failed}");
+        writeln!(out, "Warning: {failed}")?;
     }
     for metric in &metrics.metrics {
-        println!(
+        writeln!(
+            out,
             "{}: median={:.3} {}, p95={:.3} {}, mean={:.3} {}, samples={}",
             metric.id,
             metric.statistics.median,
@@ -341,70 +353,90 @@ fn print_summary(metrics: &MetricsDocument) {
             metric.statistics.mean,
             metric.unit,
             metric.statistics.sample_count
-        );
+        )?;
     }
+    Ok(())
 }
 
-fn print_score(score: &RuntimeScoreDocument) {
-    println!("Scenario: {}", score.scenario_id);
-    println!("Runtime score: {}/100 ({:?})", score.score, score.rating);
+fn write_score(out: &mut dyn Write, score: &RuntimeScoreDocument) -> io::Result<()> {
+    writeln!(out, "Scenario: {}", score.scenario_id)?;
+    writeln!(
+        out,
+        "Runtime score: {}/100 ({:?})",
+        score.score, score.rating
+    )?;
     for metric in &score.metrics {
-        println!("{}: {}/100", metric.id, metric.score);
+        writeln!(out, "{}: {}/100", metric.id, metric.score)?;
         for statistic in &metric.statistics {
             let change = statistic
                 .change_percent
                 .map(|value| format!("{value:+.3}%"))
                 .unwrap_or_else(|| "n/a".to_owned());
-            println!(
+            writeln!(
+                out,
                 "  {}: reference={:.3}, candidate={:.3}, change={}, score={}/100",
                 statistic.statistic,
                 statistic.reference,
                 statistic.candidate,
                 change,
                 statistic.score
-            );
+            )?;
         }
     }
+    Ok(())
 }
 
-fn print_hotspot_comparability(report: &HotspotComparabilityReport) {
+fn write_hotspot_comparability(
+    out: &mut dyn Write,
+    report: &HotspotComparabilityReport,
+) -> io::Result<()> {
     let status = match report.status {
         HotspotComparabilityStatus::Comparable => "comparable",
         HotspotComparabilityStatus::Incomparable => "incomparable",
         HotspotComparabilityStatus::InsufficientEvidence => "insufficient-evidence",
     };
-    println!("Hotspot comparability: {status}");
+    writeln!(out, "Hotspot comparability: {status}")?;
     for reason in &report.reasons {
-        println!("- {reason}");
+        writeln!(out, "- {reason}")?;
     }
+    Ok(())
 }
 
-fn print_browser_comparability(report: &BrowserComparabilityReport) {
+fn write_browser_comparability(
+    out: &mut dyn Write,
+    report: &BrowserComparabilityReport,
+) -> io::Result<()> {
     let status = match report.status {
         BrowserComparabilityStatus::Comparable => "comparable",
         BrowserComparabilityStatus::Incomparable => "incomparable",
         BrowserComparabilityStatus::InsufficientEvidence => "insufficient-evidence",
     };
-    println!("Browser comparability: {status}");
+    writeln!(out, "Browser comparability: {status}")?;
     for reason in &report.reasons {
-        println!("- {reason}");
+        writeln!(out, "- {reason}")?;
     }
+    Ok(())
 }
 
-fn print_chromium_trace_summary(summary: &ChromiumTraceSummary) {
-    println!(
+fn write_chromium_trace_summary(
+    out: &mut dyn Write,
+    summary: &ChromiumTraceSummary,
+) -> io::Result<()> {
+    writeln!(
+        out,
         "Renderer main thread: {} (pid={}, tid={})",
         summary.main_thread.name, summary.main_thread.process_id, summary.main_thread.thread_id
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "Top-level tasks: {} ({} us observed), long tasks >= 50 ms: {} ({} us total)",
         summary.top_level_task_count,
         summary.top_level_duration_us,
         summary.long_task_count,
         summary.long_task_total_duration_us
-    );
+    )?;
     if let Some(longest) = summary.longest_task_us {
-        println!("Longest task: {longest} us");
+        writeln!(out, "Longest task: {longest} us")?;
     }
     for path in summary.hot_paths.iter().take(5) {
         let frames = path
@@ -413,15 +445,18 @@ fn print_chromium_trace_summary(summary: &ChromiumTraceSummary) {
             .map(|frame| frame.name.as_str())
             .collect::<Vec<_>>()
             .join(" -> ");
-        println!(
+        writeln!(
+            out,
             "Hot path: {} us across {} occurrences [{}]",
             path.total_duration_us, path.occurrences, frames
-        );
+        )?;
     }
     for boundary in summary.boundary_markers.iter().take(5) {
-        println!(
+        writeln!(
+            out,
             "Boundary {} `{}`: {} us across {} occurrences",
             boundary.direction, boundary.label, boundary.total_duration_us, boundary.occurrences
-        );
+        )?;
     }
+    Ok(())
 }
