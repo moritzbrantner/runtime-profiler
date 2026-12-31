@@ -145,6 +145,9 @@ pub fn capture_bundle(scenario_path: &Path, output: &Path) -> Result<BundleManif
     };
     ensure_not_interrupted()?;
 
+    if let Some(failed) = metrics.failed_samples() {
+        eprintln!("warning: {failed}");
+    }
     let guidance = build_guidance(
         &metrics,
         &hotspots,

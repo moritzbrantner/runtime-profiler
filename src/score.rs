@@ -112,7 +112,24 @@ pub fn score_bundles(reference: &Path, candidate: &Path) -> Result<RuntimeScoreD
     let reference_metrics: MetricsDocument = read_json(&reference.join("metrics.json"))?;
     let candidate_metrics: MetricsDocument = read_json(&candidate.join("metrics.json"))?;
     let (metrics, excluded_metrics) = score_metrics(&reference_metrics, &candidate_metrics)?;
-    let score = average_score(metrics.iter().map(|metric| metric.score));
+    let score = overall_score(&metrics);
+    let mut notes = vec![
+        "The score is reference-relative: 100 means the candidate meets or beats the reference on the scored runtime evidence.".to_owned(),
+        "Positive change_percent values are improvements and negative values are regressions; improvements remain visible even though component scores are capped at 100.".to_owned(),
+        "Wall-time and memory-like metrics score median and p95 behavior; process.success_rate and HTTP success/error rates score their means so intermittent failures stay visible.".to_owned(),
+        "The overall score is never above the success-rate score, because failed runs are often fast.".to_owned(),
+        "Only bundles with identical scenario and environment fingerprints are comparable; the process.max_rss compatibility alias is never double-weighted.".to_owned(),
+    ];
+    for (label, metrics) in [
+        ("Reference", &reference_metrics),
+        ("Candidate", &candidate_metrics),
+    ] {
+        notes.extend(
+            metrics
+                .failed_samples()
+                .map(|failed| format!("{label}: {failed}.")),
+        );
+    }
 
     Ok(RuntimeScoreDocument {
         schema_version: RUNTIME_SCORE_SCHEMA_V1.to_owned(),
@@ -130,12 +147,7 @@ pub fn score_bundles(reference: &Path, candidate: &Path) -> Result<RuntimeScoreD
         rating: rating(score),
         metrics,
         excluded_metrics,
-        notes: vec![
-            "The score is reference-relative: 100 means the candidate meets or beats the reference on the scored runtime evidence.".to_owned(),
-            "Positive change_percent values are improvements and negative values are regressions; improvements remain visible even though component scores are capped at 100.".to_owned(),
-            "Wall-time and memory-like metrics score median and p95 behavior; process.success_rate and HTTP success/error rates score their means so intermittent failures stay visible.".to_owned(),
-            "Only bundles with identical scenario and environment fingerprints are comparable; the process.max_rss compatibility alias is never double-weighted.".to_owned(),
-        ],
+        notes,
     })
 }
 
@@ -334,6 +346,23 @@ fn change_percent(reference: f64, candidate: f64, direction: PreferredDirection)
     Some(round_three(value))
 }
 
+/// The average of the metric scores, but no more than the success-rate score.
+fn overall_score(metrics: &[RuntimeMetricScore]) -> u8 {
+    metrics
+        .iter()
+        .filter(|metric| {
+            matches!(
+                metric.id.as_str(),
+                "process.success_rate" | "http.success_rate"
+            )
+        })
+        .map(|metric| metric.score)
+        .fold(
+            average_score(metrics.iter().map(|metric| metric.score)),
+            u8::min,
+        )
+}
+
 fn average_score(scores: impl Iterator<Item = u8>) -> u8 {
     let scores: Vec<u8> = scores.collect();
     debug_assert!(!scores.is_empty());
@@ -487,6 +516,35 @@ mod tests {
         assert_eq!(success.score, 80);
         assert_eq!(success.statistics.len(), 1);
         assert_eq!(success.statistics[0].statistic, "mean");
+    }
+
+    #[test]
+    fn a_candidate_that_fails_fast_gets_no_credit_for_its_speed() {
+        let run = |success_rate, wall_time| {
+            document(vec![
+                metric(
+                    "process.wall_time",
+                    PreferredDirection::Lower,
+                    wall_time,
+                    wall_time,
+                    wall_time,
+                ),
+                metric(
+                    "process.success_rate",
+                    PreferredDirection::Higher,
+                    success_rate,
+                    success_rate,
+                    success_rate,
+                ),
+            ])
+        };
+        let overall = |candidate| {
+            let (metrics, _) = score_metrics(&run(1.0, 200.0), &candidate).expect("score");
+            overall_score(&metrics)
+        };
+        assert_eq!(overall(run(0.0, 3.0)), 0);
+        assert_eq!(overall(run(0.8, 100.0)), 80);
+        assert_eq!(overall(run(1.0, 400.0)), 75);
     }
 
     #[test]

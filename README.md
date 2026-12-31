@@ -131,6 +131,11 @@ cargo run -- compare-browser \
 The first capture creates an immutable directory. Choose a new output directory
 for every run; the CLI refuses to overwrite an existing one.
 
+A `process` or `http-curl` capture keeps runs that fail or time out, because how
+often a workload fails is evidence too. `capture` then exits with 0 and prints a
+warning; `summarize` and the agent guidance name the failures first. The other
+collectors stop with an error instead. A failing warm-up always does.
+
 For an ongoing local workload, [live capture](docs/live-capture.md) keeps a
 bounded history of process CPU, memory and numeric workload counters. Mark a
 capture manually or from a caller-owned condition to preserve those windows and
